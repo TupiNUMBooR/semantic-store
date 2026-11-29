@@ -21,6 +21,9 @@ import (
 
 var version = "dev"
 
+const appName = "semantic-store"
+const listenAddr = ":8080"
+
 type application struct {
 	storage *store
 	ollama  *ollama
@@ -160,6 +163,7 @@ func (a *application) health(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, map[string]string{"status": "ready"})
 }
 func run(ctx context.Context) error {
+	logger.Info("Starting %s (version=%s)", appName, version)
 	raw, model := os.Getenv("OLLAMA_URL"), os.Getenv("EMBEDDING_MODEL")
 	u, e := url.Parse(raw)
 	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(model) == "" {
@@ -188,6 +192,7 @@ func run(ctx context.Context) error {
 		logger.Warn("waiting for Ollama: %v", e)
 		select {
 		case <-ctx.Done():
+			logger.Info("Stopped %s (version=%s)", appName, version)
 			return nil
 		case <-time.After(4 * time.Second):
 		}
@@ -198,14 +203,14 @@ func run(ctx context.Context) error {
 	}
 	defer s.db.Close()
 	a := &application{s, o}
-	server := &http.Server{Addr: ":8080", Handler: a.routes(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	server := &http.Server{Addr: listenAddr, Handler: a.routes(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	done := make(chan error, 1)
 	listener, e := net.Listen("tcp", server.Addr)
 	if e != nil {
 		return e
 	}
 	go func() { done <- server.Serve(listener) }()
-	logger.Success("Semantic Store %s ready", version)
+	logger.Info("Listening on %s", listenAddr)
 	select {
 	case e = <-done:
 		if errors.Is(e, http.ErrServerClosed) {
@@ -213,9 +218,15 @@ func run(ctx context.Context) error {
 		}
 		return e
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		logger.Info("Shutting down %s (version=%s)", appName, version)
+		shutdown, cancel := context.WithTimeout(context.Background(), 9*time.Second)
 		defer cancel()
-		return server.Shutdown(shutdown)
+		if err := server.Shutdown(shutdown); err != nil {
+			_ = server.Close()
+			return err
+		}
+		logger.Info("Stopped %s (version=%s)", appName, version)
+		return nil
 	}
 }
 func main() {
