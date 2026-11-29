@@ -1,0 +1,27 @@
+# compose.yml
+services:
+
+  semantic-store:
+    build:
+      context: .
+      args:
+        VERSION: ${VERSION:-dev}
+    image: semantic-store:${VERSION:-dev}
+    restart: unless-stopped
+    environment:
+      OLLAMA_URL: http://ollama:11434
+      EMBEDDING_MODEL: bge-m3
+      SQLITE_FILENAME: semantic-store.sqlite
+      DEBUG_LOGS: "true"
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:17031:8080"
+    depends_on:
+      - ollama
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ./data/ollama:/root/.ollama

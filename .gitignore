@@ -1,0 +1,15 @@
+# .gitignore
+
+## IDE & AI
+.vscode/
+.idea/
+.agents/
+.codex/
+
+## Runtime
+data/
+
+## User files
+user/
+*.zip
+NEXT.md

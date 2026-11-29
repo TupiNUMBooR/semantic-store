@@ -1,0 +1,124 @@
+<!-- README.md -->
+
+# Semantic Store
+
+![](docs/banner.avif)
+
+![Latest Release](https://img.shields.io/github/v/release/TupiNUMBooR/semantic-store)
+![Release Date](https://img.shields.io/github/release-date/TupiNUMBooR/semantic-store)
+![Build](https://img.shields.io/github/actions/workflow/status/TupiNUMBooR/semantic-store/release.yml?label=build&logo=githubactions)
+
+![Top Lang](https://img.shields.io/github/languages/top/TupiNUMBooR/semantic-store?logo=go)
+![License](https://img.shields.io/github/license/TupiNUMBooR/semantic-store)
+
+Легковесное семантическое хранилище с REST API для добавления, удаления и поиска текстов по смыслу.
+
+Работает на Go, SQLite, sqlite-vec и Ollama.
+
+## Быстрый запуск
+
+```bash
+docker compose up -d
+```
+
+Сервис автоматически инициализирует базу данных и загружает необходимую embedding-модель, если она отсутствует в Ollama.
+
+## Конфигурация
+
+Параметры задаются в `compose.yml`:
+
+| Переменная | По умолчанию | Описание |
+|---|---|---|
+| `OLLAMA_URL` | — | URL API Ollama |
+| `EMBEDDING_MODEL` | — | Embedding-модель, например `bge-m3` |
+| `SQLITE_FILENAME` | `semantic-store.sqlite` | Имя файла базы данных |
+
+Сервис использует порт `8080` и хранит базу данных в директории `/data`.
+
+## API
+
+### Ingest
+
+Добавление текстового фрагмента и его эмбеддинга.
+
+```bash
+curl -X POST http://localhost:8080/v1/ingest \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"Медитация помогает развивать осознанность."}'
+```
+
+### Search
+
+Поиск семантически близких текстовых фрагментов.
+
+```bash
+curl -X POST http://localhost:8080/v1/search \
+  -H 'Content-Type: application/json' \
+  -d '{"query":"Как лучше понимать себя?","limit":5}'
+```
+
+Пример ответа:
+
+```json
+{
+  "results": [
+    {
+      "text": "Медитация помогает развивать осознанность.",
+      "score": 0.87
+    }
+  ]
+}
+```
+
+### Remove
+
+Удаление записей по точному совпадению текста в указанном пространстве имён.
+
+```bash
+curl -X POST http://localhost:8080/v1/remove \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"Медитация помогает развивать осознанность."}'
+```
+
+### Health
+
+Проверка доступности SQLite, Ollama и необходимой embedding-модели.
+
+```bash
+curl http://localhost:8080/v1/health
+```
+
+- `200 OK` — сервис готов к работе.
+- `503 Service Unavailable` — сервис не готов к работе.
+
+## Пространства имён
+
+Запросы `ingest`, `search` и `remove` поддерживают необязательное поле `namespace` для логического разделения данных.
+
+По умолчанию используется пространство `default`.
+
+```json
+{
+  "namespace": "user:123",
+  "text": "Пользователь предпочитает краткие ответы."
+}
+```
+
+Несколько экземпляров сервиса могут использовать общую директорию данных с разными значениями `SQLITE_FILENAME`.
+
+## Инструменты
+
+```bash
+tools/extract-text.sh book.pdf
+tools/publish-text.sh book.txt
+```
+
+Извлечение и фрагментация текста выполняются внешними скриптами. Каждый запрос `ingest` сохраняет один текстовый фрагмент и соответствующий ему эмбеддинг.
+
+## Архитектура
+
+- **Go** — HTTP API и управление операциями.
+- **Ollama** — вычисление эмбеддингов.
+- **SQLite** — постоянное хранение текстов и векторов.
+- **sqlite-vec** — векторный поиск.
+- **Docker Compose** — развёртывание и конфигурация.
