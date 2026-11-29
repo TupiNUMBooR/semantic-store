@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/binary"
+	"fmt"
+	"math"
+	"sync"
+
+	sqlitevec "github.com/asg017/sqlite-vec-go-bindings/cgo"
+	_ "github.com/mattn/go-sqlite3"
+)
+
+type store struct {
+	db         *sql.DB
+	dimensions int
+}
+type result struct {
+	Text  string  `json:"text"`
+	Score float64 `json:"score"`
+}
+
+var registerVec sync.Once
+
+func openStore(ctx context.Context, path, model string, dim int) (*store, error) {
+	registerVec.Do(func() { sqlitevec.Auto() })
+	db, e := sql.Open("sqlite3", path)
+	if e != nil {
+		return nil, e
+	}
+	db.SetMaxOpenConns(1)
+	fail := func(e error) (*store, error) { db.Close(); return nil, e }
+	if _, e = db.ExecContext(ctx, `PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS metadata (id INTEGER PRIMARY KEY CHECK(id=1), model TEXT NOT NULL, dimensions INTEGER NOT NULL);`); e != nil {
+		return fail(e)
+	}
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		return fail(e)
+	}
+	defer tx.Rollback()
+	if _, e = tx.ExecContext(ctx, `INSERT OR IGNORE INTO metadata VALUES (1,?,?)`, model, dim); e != nil {
+		tx.Rollback()
+		return fail(e)
+	}
+	var m string
+	var d int
+	if e = tx.QueryRowContext(ctx, `SELECT model,dimensions FROM metadata WHERE id=1`).Scan(&m, &d); e != nil || m != model || d != dim {
+		tx.Rollback()
+		return fail(fmt.Errorf("database embedding model or dimensions mismatch: %s/%d", m, d))
+	}
+	if _, e = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY, namespace TEXT NOT NULL, text TEXT NOT NULL, embedding BLOB NOT NULL); CREATE INDEX IF NOT EXISTS chunks_namespace ON chunks(namespace);`); e != nil {
+		tx.Rollback()
+		return fail(e)
+	}
+	if e = tx.Commit(); e != nil {
+		return fail(e)
+	}
+	return &store{db, dim}, nil
+}
+func (s *store) vector(v []float32) ([]byte, error) {
+	if len(v) != s.dimensions {
+		return nil, fmt.Errorf("embedding dimension mismatch")
+	}
+	b := make([]byte, len(v)*4)
+	var norm float64
+	for i, x := range v {
+		f := float64(x)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return nil, fmt.Errorf("invalid embedding")
+		}
+		norm += f * f
+		binary.LittleEndian.PutUint32(b[i*4:], math.Float32bits(x))
+	}
+	if norm == 0 {
+		return nil, fmt.Errorf("zero embedding")
+	}
+	return b, nil
+}
+func (s *store) ingest(ctx context.Context, ns, text string, v []float32) error {
+	b, e := s.vector(v)
+	if e != nil {
+		return e
+	}
+	_, e = s.db.ExecContext(ctx, `INSERT INTO chunks(namespace,text,embedding) VALUES(?,?,?)`, ns, text, b)
+	return e
+}
+func (s *store) remove(ctx context.Context, ns, text string) (int64, error) {
+	r, e := s.db.ExecContext(ctx, `DELETE FROM chunks WHERE namespace=? AND text=?`, ns, text)
+	if e != nil {
+		return 0, e
+	}
+	return r.RowsAffected()
+}
+func (s *store) search(ctx context.Context, ns string, v []float32, limit int) ([]result, error) {
+	b, e := s.vector(v)
+	if e != nil {
+		return nil, e
+	}
+	rows, e := s.db.QueryContext(ctx, `SELECT text, 1.0-vec_distance_cosine(embedding,?) AS score FROM chunks WHERE namespace=? ORDER BY score DESC,id ASC LIMIT ?`, b, ns, limit)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := []result{}
+	for rows.Next() {
+		var r result
+		if e = rows.Scan(&r.Text, &r.Score); e != nil {
+			return nil, e
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
