@@ -10,7 +10,7 @@ services:
     restart: unless-stopped
     environment:
       OLLAMA_URL: http://ollama:11434
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-embeddinggemma-2:740m}
       SQLITE_FILENAME: ${SQLITE_FILENAME:-semantic-store.sqlite}
       DEBUG_LOGS: "true"
     volumes:
@@ -25,3 +25,5 @@ services:
     restart: unless-stopped
     volumes:
       - ./data/ollama:/root/.ollama
+    ports:
+      - "127.0.0.1:17032:11434"
