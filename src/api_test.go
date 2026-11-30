@@ -65,6 +65,37 @@ func TestAPI(t *testing.T) {
 	if e = json.Unmarshal(w.Body.Bytes(), &response); e != nil || len(response.Results) != 1 || response.Results[0].Text != "public" || response.Results[0].ID != entry.ID {
 		t.Fatalf("search result: %s", w.Body)
 	}
+	request("POST", "/v1/ingest", `{"namespace":"other","text":"other"}`, 201)
+	for _, tc := range []struct {
+		body  string
+		count int
+	}{
+		{`{"query":"test","namespaces":["default","private"]}`, 2},
+		{`{"query":"test","namespaces":["*"]}`, 3},
+		{`{"query":"test","namespace":"*"}`, 3},
+		{`{"query":"test","namespaces":["private","private"]}`, 1},
+		{`{"query":"test","namespaces":["missing"]}`, 0},
+		{`{"query":"test","namespaces":["*"],"limit":1}`, 1},
+	} {
+		before := embeds.Load()
+		w := request("POST", "/v1/search", tc.body, 200)
+		var got struct{ Results []result }
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Results) != tc.count || embeds.Load() != before+1 {
+			t.Fatalf("search %s: %s", tc.body, w.Body)
+		}
+		for _, r := range got.Results {
+			if r.Namespace == "" {
+				t.Fatal("missing namespace")
+			}
+		}
+	}
+	for _, bad := range []string{`{"query":"x","namespaces":[]}`, `{"query":"x","namespace":"default","namespaces":["private"]}`, `{"query":"x","namespaces":["*","private"]}`, `{"query":"x","namespaces":[""]}`} {
+		before := embeds.Load()
+		request("POST", "/v1/search", bad, 400)
+		if embeds.Load() != before {
+			t.Fatal("invalid search called Ollama")
+		}
+	}
 	removeBody := fmt.Sprintf(`{"id":%d}`, entry.ID)
 	w = request("POST", "/v1/remove", fmt.Sprintf(`{"namespace":"private","id":%d}`, entry.ID), 200)
 	if w.Body.String() != "{\"removed\":0}\n" {

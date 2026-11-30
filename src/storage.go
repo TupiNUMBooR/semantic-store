@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 
 	sqlitevec "github.com/asg017/sqlite-vec-go-bindings/cgo"
@@ -18,9 +19,10 @@ type store struct {
 	dimensions int
 }
 type result struct {
-	ID    int64   `json:"id"`
-	Text  string  `json:"text"`
-	Score float64 `json:"score"`
+	Namespace string  `json:"namespace"`
+	ID        int64   `json:"id"`
+	Text      string  `json:"text"`
+	Score     float64 `json:"score"`
 }
 
 var registerVec sync.Once
@@ -124,12 +126,22 @@ func (s *store) remove(ctx context.Context, ns string, id int64) (int64, error) 
 	}
 	return r.RowsAffected()
 }
-func (s *store) search(ctx context.Context, ns string, v []float32, limit int) ([]result, error) {
+func (s *store) search(ctx context.Context, ns []string, v []float32, limit int) ([]result, error) {
 	b, e := s.vector(v)
 	if e != nil {
 		return nil, e
 	}
-	rows, e := s.db.QueryContext(ctx, `SELECT id, text, 1.0-vec_distance_cosine(embedding,?) AS score FROM chunks WHERE namespace=? ORDER BY score DESC,id ASC LIMIT ?`, b, ns, limit)
+	query := `SELECT id, namespace, text, 1.0-vec_distance_cosine(embedding,?) AS score FROM chunks`
+	args := []any{b}
+	if len(ns) > 0 {
+		query += ` WHERE namespace IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ns)), ",") + `)`
+		for _, name := range ns {
+			args = append(args, name)
+		}
+	}
+	query += ` ORDER BY score DESC,id ASC LIMIT ?`
+	args = append(args, limit)
+	rows, e := s.db.QueryContext(ctx, query, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -137,7 +149,7 @@ func (s *store) search(ctx context.Context, ns string, v []float32, limit int) (
 	out := []result{}
 	for rows.Next() {
 		var r result
-		if e = rows.Scan(&r.ID, &r.Text, &r.Score); e != nil {
+		if e = rows.Scan(&r.ID, &r.Namespace, &r.Text, &r.Score); e != nil {
 			return nil, e
 		}
 		out = append(out, r)

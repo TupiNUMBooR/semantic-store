@@ -37,9 +37,10 @@ type removeRequest struct {
 	ID        int64  `json:"id"`
 }
 type searchRequest struct {
-	Namespace string `json:"namespace"`
-	Query     string `json:"query"`
-	Limit     int    `json:"limit"`
+	Namespaces []string `json:"namespaces"`
+	Namespace  string   `json:"namespace"`
+	Query      string   `json:"query"`
+	Limit      int      `json:"limit"`
 }
 
 func namespace(s string) string {
@@ -153,13 +154,29 @@ func (a *application) search(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "query required; limit must be 1–100")
 		return
 	}
+	ns := p.Namespaces
+	if ns == nil {
+		ns = []string{namespace(p.Namespace)}
+	} else if p.Namespace != "" || len(ns) == 0 || len(ns) > 100 {
+		problem(w, 400, "use namespace or 1–100 namespaces")
+		return
+	}
+	for _, name := range ns {
+		if strings.TrimSpace(name) == "" || (name == "*" && len(ns) != 1) {
+			problem(w, 400, "invalid namespaces; wildcard must be alone")
+			return
+		}
+	}
+	if len(ns) == 1 && ns[0] == "*" {
+		ns = nil
+	}
 	v, e := a.ollama.embed(r.Context(), p.Query)
 	if e != nil {
 		logger.Error("search embedding: %v", e)
 		problem(w, 502, "embedding failed")
 		return
 	}
-	out, e := a.storage.search(r.Context(), namespace(p.Namespace), v, p.Limit)
+	out, e := a.storage.search(r.Context(), ns, v, p.Limit)
 	if e != nil {
 		logger.Error("search: %v", e)
 		problem(w, 500, "storage failed")

@@ -58,6 +58,10 @@ curl -X POST http://localhost:17031/v1/search \
   -d '{"query":"Как лучше понимать себя?","limit":5}'
 ```
 
+Поиск по нескольким пространствам: `{"query":"...","namespaces":["book-1","book-2"]}`.
+Поиск по всей базе: `{"query":"...","namespaces":["*"]}` (также `"namespace":"*"`).
+Без фильтра используется `default`. Поля `namespace` и `namespaces` нельзя комбинировать; список должен содержать 1–100 непустых имён, `*` допускается только отдельно. Эмбеддинг запроса вычисляется один раз, сортировка и `limit` общие для всех выбранных пространств.
+
 Пример ответа:
 
 ```json
@@ -65,6 +69,7 @@ curl -X POST http://localhost:17031/v1/search \
   "results": [
     {
       "id": 42,
+      "namespace": "default",
       "text": "Медитация помогает развивать осознанность.",
       "score": 0.87
     }
@@ -109,6 +114,14 @@ curl http://localhost:17031/v1/health
 Несколько экземпляров сервиса могут использовать общую директорию данных с разными значениями `SQLITE_FILENAME`.
 
 ## Инструменты
+
+`search.sh` по умолчанию ищет во всех пространствах. Через `NAMESPACE` можно указать одно имя или список имён через запятую:
+
+```bash
+tools/search.sh "запрос"
+NAMESPACE=book-1 tools/search.sh "запрос"
+NAMESPACE=book-1,book-2 tools/search.sh "запрос" 10
+```
 
 ```bash
 tools/extract-text.sh book.pdf

@@ -21,7 +21,7 @@ func TestStorage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	results, err := s.search(ctx, "default", []float32{1, 0, 0}, 3)
+	results, err := s.search(ctx, []string{"default"}, []float32{1, 0, 0}, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestStorage(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatalf("remove %d: %v", n, err)
 	}
-	results, err = s.search(ctx, "default", []float32{1, 0, 0}, 5)
+	results, err = s.search(ctx, []string{"default"}, []float32{1, 0, 0}, 5)
 	if err != nil || len(results) != 1 || results[0].Text != "far" {
 		t.Fatalf("removal: %+v %v", results, err)
 	}
@@ -65,7 +65,7 @@ func TestStorage(t *testing.T) {
 	if err != nil || next <= last {
 		t.Fatalf("reused ID: %d %v", next, err)
 	}
-	results, err = s.search(ctx, "private", []float32{1, 0, 0}, 5)
+	results, err = s.search(ctx, []string{"private"}, []float32{1, 0, 0}, 5)
 	if err != nil || len(results) != 1 || results[0].Text != "secret" {
 		t.Fatalf("isolation: %+v %v", results, err)
 	}
