@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # run.sh
+set -euo pipefail
 
 echo up
 docker compose up -d --no-recreate ollama
