@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh
+# docker-restart.sh
 set -euo pipefail
 
 echo down

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# remove.sh
 # Usage: remove.sh ID
 set -euo pipefail
 

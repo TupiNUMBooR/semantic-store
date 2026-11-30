@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-
-	"github.com/TupiNUMBooR/semantic-store/logger"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/TupiNUMBooR/semantic-store/logger"
 )
 
 type ollama struct {
@@ -56,7 +56,7 @@ func (o *ollama) available(ctx context.Context) (bool, error) {
 		return false, e
 	}
 	name := o.model
-	if !strings.Contains(strings.Split(name, "/")[len(strings.Split(name, "/"))-1], ":") {
+	if !strings.Contains(name[strings.LastIndex(name, "/")+1:], ":") {
 		name += ":latest"
 	}
 	for _, m := range r.Models {

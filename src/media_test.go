@@ -186,7 +186,7 @@ func TestMediaPassthrough(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mime, stored, input, err := processMedia(ctx, "misleading.bin", original, true)
+			mime, stored, input, err := processMedia(ctx, original, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -203,7 +203,7 @@ func TestMediaPassthrough(t *testing.T) {
 			if tc.kind == "audio" && (len(decoded) < 12 || string(decoded[:4]) != "RIFF" || string(decoded[8:12]) != "WAVE") {
 				t.Fatal("expected WAV")
 			}
-			_, stored, _, err = processMedia(ctx, "misleading.bin", original, false)
+			_, stored, _, err = processMedia(ctx, original, false)
 			if err != nil || stored != nil {
 				t.Fatalf("search: %v", err)
 			}

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# benchmark.sh
 set -Eeuo pipefail
 trap 'printf "ERROR: line %s: %s (exit %s)\n" "$LINENO" "$BASH_COMMAND" "$?" >&2' ERR
 

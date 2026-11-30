@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ingest-lines.sh
 set -euo pipefail
 
 usage='Usage: ingest-lines.sh INPUT.txt'
@@ -51,11 +52,14 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   if ! error="$(
     {
       jq -nc --arg text "$line" --arg ns "$namespace" '{text:$text,namespace:$ns}' |
-        curl -fsS --connect-timeout 10 --max-time 1800           -H 'Content-Type: application/json'           --data-binary @- -o /dev/null "${url%/}/v1/ingest"
+        curl -fsS --connect-timeout 10 --max-time 1800 \
+          -H 'Content-Type: application/json' \
+          --data-binary @- -o /dev/null "${url%/}/v1/ingest"
     } 2>&1
   )"; then
     finish_progress
-    printf 'Ingest failed at file line %d (%d/%d succeeded).\n%s\n'       "$line_number" "$done_count" "$total" "$error" >&2
+    printf 'Ingest failed at file line %d (%d/%d succeeded).\n%s\n' \
+      "$line_number" "$done_count" "$total" "$error" >&2
     exit 1
   fi
 

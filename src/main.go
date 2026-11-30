@@ -154,13 +154,12 @@ func (a *application) remove(w http.ResponseWriter, r *http.Request) {
 func (a *application) search(w http.ResponseWriter, r *http.Request) {
 	var p searchRequest
 	var file []byte
-	var filename string
 	if isMultipart(r) {
-		fields, data, name, ok := readMedia(w, r, true)
+		fields, data, _, ok := readMedia(w, r, true)
 		if !ok {
 			return
 		}
-		file, filename = data, name
+		file = data
 		p.Namespace = fields["namespace"]
 		p.ContentType = fields["content_type"]
 		if raw, exists := fields["namespaces"]; exists {
@@ -210,7 +209,7 @@ func (a *application) search(w http.ResponseWriter, r *http.Request) {
 	p.ContentType = strings.ToLower(p.ContentType)
 	var input any = p.Query
 	if file != nil {
-		_, _, mediaInput, err := processMedia(r.Context(), filename, file, false)
+		_, _, mediaInput, err := processMedia(r.Context(), file, false)
 		if err != nil {
 			logger.Error("search media: %v", err)
 			problem(w, 422, "media conversion failed or unsupported format")

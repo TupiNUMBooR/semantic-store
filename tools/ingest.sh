@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ingest.sh
 # Usage: ingest.sh TEXT | --file FILE [FILE ...]
 set -euo pipefail
 

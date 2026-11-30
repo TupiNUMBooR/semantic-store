@@ -140,7 +140,7 @@ func convert(ctx context.Context, src, dst string, args ...string) ([]byte, erro
 	return os.ReadFile(dst)
 }
 
-func processMedia(ctx context.Context, filename string, data []byte, store bool) (string, []byte, map[string]string, error) {
+func processMedia(ctx context.Context, data []byte, store bool) (string, []byte, map[string]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	dir, err := os.MkdirTemp("", "semantic-media-")
@@ -149,7 +149,6 @@ func processMedia(ctx context.Context, filename string, data []byte, store bool)
 	}
 	defer os.RemoveAll(dir)
 	// The extension is not needed for FFmpeg probing; never use user-controlled paths.
-	_ = filename
 	source := filepath.Join(dir, "input")
 	if err = os.WriteFile(source, data, 0600); err != nil {
 		return "", nil, nil, err
@@ -214,7 +213,7 @@ func (a *application) ingestMedia(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]any{"id": id, "created": false})
 		return
 	}
-	kind, stored, input, err := processMedia(r.Context(), filename, data, true)
+	kind, stored, input, err := processMedia(r.Context(), data, true)
 	if err != nil {
 		logger.Error("ingest media: %v", err)
 		problem(w, 422, "media conversion failed or unsupported format")

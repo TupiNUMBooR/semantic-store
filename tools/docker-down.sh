@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# down.sh
+# docker-down.sh
 set -euo pipefail
 
 echo down
