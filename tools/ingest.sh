@@ -11,7 +11,7 @@ fi
 
 url="${SEMANTIC_STORE_URL:-http://127.0.0.1:17031}"
 
-jq -nc --arg text "$1" --arg ns "${NAMESPACE:-test}" \
+jq -nc --arg text "$1" --arg ns "${NAMESPACE:-default}" \
   '{text:$text,namespace:$ns}' |
   curl -fsS --connect-timeout 10 --max-time 300 \
     -H 'Content-Type: application/json' \

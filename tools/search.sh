@@ -11,7 +11,7 @@ fi
 
 url="${SEMANTIC_STORE_URL:-http://127.0.0.1:17031}"
 
-jq -nc --arg query "$1" --arg ns "${NAMESPACE:-test}" \
+jq -nc --arg query "$1" --arg ns "${NAMESPACE:-default}" \
   --argjson limit "${2:-5}" \
   '{query:$query,namespace:$ns,limit:$limit}' |
   curl -fsS --connect-timeout 10 --max-time 300 \
