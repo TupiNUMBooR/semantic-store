@@ -14,7 +14,7 @@ for file in "$work/red.png" "$work/tone.wav"; do
   response="$("$root/tools/ingest.sh" --file "$file")"
   id="$(jq -er 'select(.created==true)|.id' <<< "$response")"; ids+=("$id")
   "$root/tools/ingest.sh" --file "$file" | jq -e --argjson id "$id" '.id==$id and .created==false'
-  "$root/tools/search.sh" --file "$file" 5 | jq -e --argjson id "$id" 'any(.results[]; .id==$id)'
+  "$root/tools/search.sh" --file "$file" 5 | jq -e --argjson id "$id" --arg name "${file##*/}" 'any(.results[]; .id==$id and .filename==$name)'
   "$root/tools/get-content.sh" "$id" "$work/$id.bin"
   ffprobe -v error "$work/$id.bin"
 done

@@ -29,7 +29,9 @@ while IFS= read -r entry; do
     mkdir -p "$root/data/search"
     dir="$(mktemp -d "$root/data/search/$(date +%Y%m%d-%H%M%S)-XXXXXX")"
   fi
-  printf -v path '%s/%02d-%s-%s.%s' "$dir" "$rank" "$safe" "$id" "$ext"
+  name="$(jq -r '.value.filename // "" | sub("\\.[^.]*$"; "") | gsub("[^a-zA-Z0-9_.-]"; "_") | .[0:80]' <<< "$entry")"
+  suffix="${name:+-$name}"
+  printf -v path '%s/%02d-%s-%s%s.%s' "$dir" "$rank" "$safe" "$id" "$suffix" "$ext"
   if "${http[@]}" -o "$path.part" "${url%/}/v1/content/$id?namespace=$encoded"; then
     mv -- "$path.part" "$path"
     if [[ "$ext" == avif && -z "$first" ]]; then first="$path"; fi

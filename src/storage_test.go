@@ -121,3 +121,46 @@ func TestConcurrentDeduplication(t *testing.T) {
 		t.Fatalf("namespace: %d %v %v", other, created, err)
 	}
 }
+
+func TestFilenameMigration(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.sqlite")
+	s, err := openStore(ctx, path, "test", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := contentHash("media", []byte("original"))
+	id, _, err := s.ingestContent(ctx, "media", "image/avif", []byte("stored"), hash, []float32{1, 0, 0}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`ALTER TABLE chunks DROP COLUMN filename`); err != nil {
+		t.Fatal(err)
+	}
+	s.db.Close()
+	for i := 0; i < 2; i++ {
+		s, err = openStore(ctx, path, "test", 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, err := s.findHash(ctx, "media", hash)
+		if err != nil || found != id {
+			t.Fatalf("lost ID: %d %v", found, err)
+		}
+		if err = s.fillFilename(ctx, "media", id, "original.png"); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.fillFilename(ctx, "media", id, "other.png"); err != nil {
+			t.Fatal(err)
+		}
+		results, err := s.search(ctx, []string{"media"}, []float32{1, 0, 0}, 5)
+		if err != nil || len(results) != 1 || results[0].Filename != "original.png" || results[0].ID != id || results[0].Score != 1 {
+			t.Fatalf("migration: %+v %v", results, err)
+		}
+		_, data, err := s.content(ctx, "media", id)
+		if err != nil || string(data) != "stored" {
+			t.Fatalf("content: %s %v", data, err)
+		}
+		s.db.Close()
+	}
+}

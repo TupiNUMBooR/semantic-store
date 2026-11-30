@@ -201,6 +201,11 @@ func (a *application) ingestMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if id != 0 {
+		if err = a.storage.fillFilename(r.Context(), ns, id, filename); err != nil {
+			logger.Error("media filename: %v", err)
+			problem(w, 500, "storage failed")
+			return
+		}
 		reply(w, 200, map[string]any{"id": id, "created": false})
 		return
 	}
@@ -216,7 +221,7 @@ func (a *application) ingestMedia(w http.ResponseWriter, r *http.Request) {
 		problem(w, 502, "embedding failed")
 		return
 	}
-	id, created, err := a.storage.ingestContent(r.Context(), ns, kind, stored, hash, v)
+	id, created, err := a.storage.ingestContent(r.Context(), ns, kind, stored, hash, v, filename)
 	if err != nil {
 		logger.Error("media ingest: %v", err)
 		problem(w, 500, "storage failed")

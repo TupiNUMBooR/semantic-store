@@ -68,7 +68,7 @@ func TestMediaAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	upload := func(path string, b []byte, search bool, status int) *httptest.ResponseRecorder {
+	upload := func(path string, b []byte, search bool, status int, filename string) *httptest.ResponseRecorder {
 		t.Helper()
 		var body bytes.Buffer
 		m := multipart.NewWriter(&body)
@@ -77,7 +77,7 @@ func TestMediaAPI(t *testing.T) {
 		} else {
 			m.WriteField("namespace", "media")
 		}
-		p, e := m.CreateFormFile("file", "upload")
+		p, e := m.CreateFormFile("file", filename)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -96,7 +96,7 @@ func TestMediaAPI(t *testing.T) {
 		data []byte
 		kind string
 	}{{img.Bytes(), "image/avif"}, {wav, "audio/ogg"}} {
-		w := upload("/v1/ingest", tc.data, false, 201)
+		w := upload("/v1/ingest", tc.data, false, 201, "original.jpg")
 		var a struct {
 			ID      int64
 			Created bool
@@ -104,8 +104,12 @@ func TestMediaAPI(t *testing.T) {
 		if json.Unmarshal(w.Body.Bytes(), &a) != nil || !a.Created || a.ID <= 0 {
 			t.Fatal(w.Body.String())
 		}
+		// Simulate a migrated entry without filename; re-ingest must only fill metadata.
+		if _, err := s.db.Exec(`UPDATE chunks SET filename=NULL WHERE id=?`, a.ID); err != nil {
+			t.Fatal(err)
+		}
 		before := embeds.Load()
-		w = upload("/v1/ingest", tc.data, false, 200)
+		w = upload("/v1/ingest", tc.data, false, 200, "renamed.jpg")
 		var dup struct {
 			ID      int64
 			Created bool
@@ -113,15 +117,19 @@ func TestMediaAPI(t *testing.T) {
 		if json.Unmarshal(w.Body.Bytes(), &dup) != nil || dup.ID != a.ID || dup.Created || before != embeds.Load() {
 			t.Fatal("duplicate", w.Body.String())
 		}
+		upload("/v1/ingest", tc.data, false, 200, "another.jpg")
+		if embeds.Load() != before {
+			t.Fatal("duplicate recomputed embedding")
+		}
 		path := fmt.Sprintf("/v1/content/%d?namespace=media", a.ID)
 		w = httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != 200 || w.Header().Get("Content-Type") != tc.kind || w.Body.Len() == 0 {
 			t.Fatal("get content", w.Code)
 		}
-		w = upload("/v1/search", tc.data, true, 200)
+		w = upload("/v1/search", tc.data, true, 200, "query")
 		var res struct{ Results []result }
-		if json.Unmarshal(w.Body.Bytes(), &res) != nil || len(res.Results) != 1 || res.Results[0].ID != a.ID || res.Results[0].ContentType != tc.kind || res.Results[0].Text != "" {
+		if json.Unmarshal(w.Body.Bytes(), &res) != nil || len(res.Results) != 1 || res.Results[0].ID != a.ID || res.Results[0].ContentType != tc.kind || res.Results[0].Text != "" || res.Results[0].Filename != "renamed.jpg" {
 			t.Fatal(w.Body.String())
 		}
 		w = httptest.NewRecorder()
@@ -135,5 +143,5 @@ func TestMediaAPI(t *testing.T) {
 			t.Fatal("expected 404")
 		}
 	}
-	upload("/v1/ingest", []byte("not media"), false, 422)
+	upload("/v1/ingest", []byte("not media"), false, 422, "invalid")
 }

@@ -22,6 +22,7 @@ type result struct {
 	Namespace   string  `json:"namespace"`
 	ID          int64   `json:"id"`
 	ContentType string  `json:"content_type"`
+	Filename    string  `json:"filename,omitempty"`
 	Text        string  `json:"text,omitempty"`
 	Score       float64 `json:"score"`
 }
@@ -54,13 +55,24 @@ func openStore(ctx context.Context, path, model string, dim int) (*store, error)
 		tx.Rollback()
 		return fail(fmt.Errorf("database embedding model or dimensions mismatch: %s/%d", m, d))
 	}
-	if _, e = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, namespace TEXT NOT NULL, content_type TEXT NOT NULL, content BLOB NOT NULL, embedding BLOB NOT NULL, content_hash BLOB NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS chunks_content_hash ON chunks(namespace,content_hash);`); e != nil {
+	if _, e = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, namespace TEXT NOT NULL, content_type TEXT NOT NULL, content BLOB NOT NULL, embedding BLOB NOT NULL, content_hash BLOB NOT NULL, filename TEXT); CREATE UNIQUE INDEX IF NOT EXISTS chunks_content_hash ON chunks(namespace,content_hash);`); e != nil {
 		tx.Rollback()
 		return fail(e)
 	}
 	if _, e = tx.ExecContext(ctx, `SELECT content_type, content FROM chunks LIMIT 0`); e != nil {
 		tx.Rollback()
 		return fail(fmt.Errorf("incompatible database schema; use a new SQLITE_FILENAME: %w", e))
+	}
+	var hasFilename int
+	if e = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('chunks') WHERE name='filename'`).Scan(&hasFilename); e != nil {
+		tx.Rollback()
+		return fail(e)
+	}
+	if hasFilename == 0 {
+		if _, e = tx.ExecContext(ctx, `ALTER TABLE chunks ADD COLUMN filename TEXT`); e != nil {
+			tx.Rollback()
+			return fail(e)
+		}
 	}
 	if e = tx.Commit(); e != nil {
 		return fail(e)
@@ -107,9 +119,9 @@ func (s *store) findHash(ctx context.Context, ns string, hash [32]byte) (int64, 
 	return id, e
 }
 func (s *store) ingest(ctx context.Context, ns, text string, v []float32) (int64, bool, error) {
-	return s.ingestContent(ctx, ns, "text/plain", []byte(text), contentHash("text", []byte(text)), v)
+	return s.ingestContent(ctx, ns, "text/plain", []byte(text), contentHash("text", []byte(text)), v, "")
 }
-func (s *store) ingestContent(ctx context.Context, ns, contentType string, content []byte, hash [32]byte, v []float32) (int64, bool, error) {
+func (s *store) ingestContent(ctx context.Context, ns, contentType string, content []byte, hash [32]byte, v []float32, filename string) (int64, bool, error) {
 	b, e := s.vector(v)
 	if e != nil {
 		return 0, false, e
@@ -119,13 +131,18 @@ func (s *store) ingestContent(ctx context.Context, ns, contentType string, conte
 		return 0, false, e
 	}
 	defer tx.Rollback()
-	r, e := tx.ExecContext(ctx, `INSERT INTO chunks(namespace,content_type,content,embedding,content_hash) VALUES(?,?,?,?,?) ON CONFLICT(namespace,content_hash) DO NOTHING`, ns, contentType, content, b, hash[:])
+	r, e := tx.ExecContext(ctx, `INSERT INTO chunks(namespace,content_type,content,embedding,content_hash,filename) VALUES(?,?,?,?,?,NULLIF(?,'')) ON CONFLICT(namespace,content_hash) DO NOTHING`, ns, contentType, content, b, hash[:], filename)
 	if e != nil {
 		return 0, false, e
 	}
 	n, e := r.RowsAffected()
 	if e != nil {
 		return 0, false, e
+	}
+	if n == 0 && filename != "" {
+		if _, e = tx.ExecContext(ctx, `UPDATE chunks SET filename=? WHERE namespace=? AND content_hash=? AND filename IS NULL`, filename, ns, hash[:]); e != nil {
+			return 0, false, e
+		}
 	}
 	var id int64
 	e = tx.QueryRowContext(ctx, `SELECT id FROM chunks WHERE namespace=? AND content_hash=?`, ns, hash[:]).Scan(&id)
@@ -149,7 +166,7 @@ func (s *store) search(ctx context.Context, ns []string, v []float32, limit int)
 	if e != nil {
 		return nil, e
 	}
-	query := `SELECT id, namespace, content_type, CASE WHEN content_type='text/plain' THEN CAST(content AS TEXT) ELSE '' END, 1.0-vec_distance_cosine(embedding,?) AS score FROM chunks`
+	query := `SELECT id, namespace, content_type, COALESCE(filename,''), CASE WHEN content_type='text/plain' THEN CAST(content AS TEXT) ELSE '' END, 1.0-vec_distance_cosine(embedding,?) AS score FROM chunks`
 	args := []any{b}
 	if len(ns) > 0 {
 		query += ` WHERE namespace IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ns)), ",") + `)`
@@ -167,7 +184,7 @@ func (s *store) search(ctx context.Context, ns []string, v []float32, limit int)
 	out := []result{}
 	for rows.Next() {
 		var r result
-		if e = rows.Scan(&r.ID, &r.Namespace, &r.ContentType, &r.Text, &r.Score); e != nil {
+		if e = rows.Scan(&r.ID, &r.Namespace, &r.ContentType, &r.Filename, &r.Text, &r.Score); e != nil {
 			return nil, e
 		}
 		out = append(out, r)
@@ -180,4 +197,12 @@ func (s *store) content(ctx context.Context, ns string, id int64) (string, []byt
 	var data []byte
 	e := s.db.QueryRowContext(ctx, `SELECT content_type, content FROM chunks WHERE namespace=? AND id=?`, ns, id).Scan(&kind, &data)
 	return kind, data, e
+}
+
+func (s *store) fillFilename(ctx context.Context, ns string, id int64, filename string) error {
+	if filename == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE chunks SET filename=? WHERE namespace=? AND id=? AND filename IS NULL`, filename, ns, id)
+	return err
 }
