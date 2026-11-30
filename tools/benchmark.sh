@@ -89,6 +89,26 @@ wait_ready() {
   done
 }
 
+verify_model() {
+  local actual_model actual_filename
+  actual_model="$(docker compose exec -T "$service" printenv EMBEDDING_MODEL)"
+  actual_filename="$(docker compose exec -T "$service" printenv SQLITE_FILENAME)"
+  if [[ "$actual_model" != "$EMBEDDING_MODEL" || "$actual_filename" != "$SQLITE_FILENAME" ]]; then
+    printf 'ERROR: container configuration mismatch\n' >&2
+    printf 'EMBEDDING_MODEL: expected=%s actual=%s\n' "$EMBEDDING_MODEL" "$actual_model" >&2
+    printf 'SQLITE_FILENAME: expected=%s actual=%s\n' "$SQLITE_FILENAME" "$actual_filename" >&2
+    return 1
+  fi
+  printf 'Verified EMBEDDING_MODEL: %s\nVerified SQLITE_FILENAME: %s\n' "$actual_model" "$actual_filename"
+}
+
+verify_compose() {
+  docker compose config --format json | jq -e \
+    --arg service "$service" --arg model "$EMBEDDING_MODEL" --arg filename "$SQLITE_FILENAME" \
+    '.services[$service].environment | .EMBEDDING_MODEL == $model and .SQLITE_FILENAME == $filename' >/dev/null \
+    || { echo 'ERROR: Compose does not use the expected EMBEDDING_MODEL and SQLITE_FILENAME' >&2; return 1; }
+}
+
 benchmark() {
   local model="$1" namespace="bench-$(date +%s)-$$-$RANDOM"
   local body elapsed text entry ids query expected rank
@@ -141,8 +161,10 @@ main() {
     filename="semantic-store.${model//:/-}.sqlite"
     export EMBEDDING_MODEL="$model" SQLITE_FILENAME="$filename"
     printf '\n=== MODEL: %s ===\n' "$model"
+    verify_compose
     docker compose up -d --force-recreate "$service" 2>&1
     wait_ready
+    verify_model
     benchmark "$model"
   done
   printf '\n=== SUMMARY ===\n'
