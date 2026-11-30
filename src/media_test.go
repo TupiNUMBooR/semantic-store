@@ -161,3 +161,52 @@ func TestMediaAPI(t *testing.T) {
 	}
 	upload("/v1/ingest", []byte("not media"), false, 422, "invalid")
 }
+
+func TestMediaPassthrough(t *testing.T) {
+	for _, tool := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " unavailable")
+		}
+	}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, mime, kind string
+		args             []string
+	}{
+		{"image.avif", "image/avif", "image", []string{"-f", "lavfi", "-i", "color=red:s=32x32", "-frames:v", "1", "-c:v", "libaom-av1", "-still-picture", "1"}},
+		{"sound.opus", "audio/ogg", "audio", []string{"-f", "lavfi", "-i", "sine=frequency=440:duration=0.2", "-c:a", "libopus", "-f", "ogg"}},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), tc.name)
+			args := append([]string{"-v", "error"}, tc.args...)
+			if out, err := exec.Command("ffmpeg", append(args, path)...).CombinedOutput(); err != nil {
+				t.Fatalf("fixture: %v %s", err, out)
+			}
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mime, stored, input, err := processMedia(ctx, "misleading.bin", original, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mime != tc.mime || !bytes.Equal(stored, original) {
+				t.Fatal("expected byte-identical stored media")
+			}
+			decoded, err := base64.StdEncoding.DecodeString(input[tc.kind])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.kind == "image" && !bytes.HasPrefix(decoded, []byte("\x89PNG")) {
+				t.Fatal("expected PNG")
+			}
+			if tc.kind == "audio" && (len(decoded) < 12 || string(decoded[:4]) != "RIFF" || string(decoded[8:12]) != "WAVE") {
+				t.Fatal("expected WAV")
+			}
+			_, stored, _, err = processMedia(ctx, "misleading.bin", original, false)
+			if err != nil || stored != nil {
+				t.Fatalf("search: %v", err)
+			}
+		})
+	}
+}

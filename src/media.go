@@ -79,11 +79,11 @@ func readMedia(w http.ResponseWriter, r *http.Request, search bool) (map[string]
 }
 
 // Probe actual media, rather than trusting the multipart Content-Type or filename.
-func mediaKind(ctx context.Context, path string) (string, error) {
+func mediaKind(ctx context.Context, path string) (kind string, passthrough bool, err error) {
 	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "format=format_name:format_tags=major_brand:stream=codec_type,codec_name:stream_disposition=attached_pic", "-of", "json", path)
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("ffprobe: %w", err)
+		return "", false, fmt.Errorf("ffprobe: %w", err)
 	}
 	var p struct {
 		Format struct {
@@ -94,13 +94,14 @@ func mediaKind(ctx context.Context, path string) (string, error) {
 		} `json:"format"`
 		Streams []struct {
 			Type        string `json:"codec_type"`
+			Codec       string `json:"codec_name"`
 			Disposition struct {
 				Attached int `json:"attached_pic"`
 			} `json:"disposition"`
 		} `json:"streams"`
 	}
 	if err = json.Unmarshal(out, &p); err != nil {
-		return "", err
+		return "", false, err
 	}
 	audio, video := false, false
 	for _, s := range p.Streams {
@@ -113,12 +114,12 @@ func mediaKind(ctx context.Context, path string) (string, error) {
 	}
 	format := p.Format.Name
 	if audio && !video {
-		return "audio", nil
+		return "audio", format == "ogg" && len(p.Streams) == 1 && p.Streams[0].Codec == "opus", nil
 	}
 	if video && !audio && (strings.HasSuffix(format, "_pipe") || format == "image2" || format == "gif" || format == "apng" || format == "ico" || p.Format.Tags.Brand == "avif" || p.Format.Tags.Brand == "avis") {
-		return "image", nil
+		return "image", p.Format.Tags.Brand == "avif" && len(p.Streams) == 1 && p.Streams[0].Codec == "av1", nil
 	}
-	return "", fmt.Errorf("unsupported media format %s", format)
+	return "", false, fmt.Errorf("unsupported media format %s", format)
 }
 
 func convert(ctx context.Context, src, dst string, args ...string) ([]byte, error) {
@@ -153,7 +154,7 @@ func processMedia(ctx context.Context, filename string, data []byte, store bool)
 	if err = os.WriteFile(source, data, 0600); err != nil {
 		return "", nil, nil, err
 	}
-	kind, err := mediaKind(ctx, source)
+	kind, passthrough, err := mediaKind(ctx, source)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -162,7 +163,9 @@ func processMedia(ctx context.Context, filename string, data []byte, store bool)
 	var input []byte
 	if kind == "image" {
 		contentType = "image/avif"
-		if store {
+		if store && passthrough {
+			stored = data
+		} else if store {
 			dst := filepath.Join(dir, "stored.avif")
 			stored, err = convert(ctx, source, dst, "-map", "0:v:0", "-an", "-frames:v", "1", "-c:v", "libaom-av1", "-still-picture", "1", "-pix_fmt", "yuv420p")
 			source = dst
@@ -172,7 +175,9 @@ func processMedia(ctx context.Context, filename string, data []byte, store bool)
 		}
 	} else {
 		contentType = "audio/ogg"
-		if store {
+		if store && passthrough {
+			stored = data
+		} else if store {
 			dst := filepath.Join(dir, "stored.opus")
 			stored, err = convert(ctx, source, dst, "-map", "0:a:0", "-vn", "-c:a", "libopus", "-f", "ogg")
 			source = dst
