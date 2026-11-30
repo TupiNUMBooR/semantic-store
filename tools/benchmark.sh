@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
+trap 'printf "ERROR: line %s: %s (exit %s)\n" "$LINENO" "$BASH_COMMAND" "$?" >&2' ERR
 
 # Run from the directory containing compose.yml.
 # Usage: ./benchmark.sh [MODEL ...]
@@ -90,9 +91,12 @@ wait_ready() {
 }
 
 verify_model() {
-  local actual_model actual_filename
-  actual_model="$(docker compose exec -T "$service" printenv EMBEDDING_MODEL)"
-  actual_filename="$(docker compose exec -T "$service" printenv SQLITE_FILENAME)"
+  local actual_model actual_filename container_id config
+  container_id="$(docker compose ps -q "$service")"
+  [[ -n "$container_id" ]] || { echo 'ERROR: service container not found' >&2; return 1; }
+  config="$(docker inspect --format '{{json .Config.Env}}' "$container_id")"
+  actual_model="$(jq -er '.[] | select(startswith("EMBEDDING_MODEL=")) | sub("^EMBEDDING_MODEL="; "")' <<< "$config")"
+  actual_filename="$(jq -er '.[] | select(startswith("SQLITE_FILENAME=")) | sub("^SQLITE_FILENAME="; "")' <<< "$config")"
   if [[ "$actual_model" != "$EMBEDDING_MODEL" || "$actual_filename" != "$SQLITE_FILENAME" ]]; then
     printf 'ERROR: container configuration mismatch\n' >&2
     printf 'EMBEDDING_MODEL: expected=%s actual=%s\n' "$EMBEDDING_MODEL" "$actual_model" >&2
@@ -163,8 +167,10 @@ main() {
     printf '\n=== MODEL: %s ===\n' "$model"
     verify_compose
     docker compose up -d --force-recreate "$service" 2>&1
-    wait_ready
     verify_model
+    echo "Waiting for readiness..."
+    wait_ready
+    echo "Ready."
     benchmark "$model"
   done
   printf '\n=== SUMMARY ===\n'
