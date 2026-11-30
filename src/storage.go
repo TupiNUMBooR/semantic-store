@@ -161,7 +161,7 @@ func (s *store) remove(ctx context.Context, ns string, id int64) (int64, error) 
 	}
 	return r.RowsAffected()
 }
-func (s *store) search(ctx context.Context, ns []string, v []float32, limit int) ([]result, error) {
+func (s *store) search(ctx context.Context, ns []string, v []float32, limit int, contentType string) ([]result, error) {
 	b, e := s.vector(v)
 	if e != nil {
 		return nil, e
@@ -172,6 +172,21 @@ func (s *store) search(ctx context.Context, ns []string, v []float32, limit int)
 		query += ` WHERE namespace IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ns)), ",") + `)`
 		for _, name := range ns {
 			args = append(args, name)
+		}
+	}
+	if contentType != "" && contentType != "*" {
+		if len(ns) > 0 {
+			query += ` AND `
+		} else {
+			query += ` WHERE `
+		}
+		if strings.HasSuffix(contentType, "/*") {
+			prefix := strings.TrimSuffix(contentType, "*")
+			query += `substr(content_type,1,length(?)) = ?`
+			args = append(args, prefix, prefix)
+		} else {
+			query += `content_type = ?`
+			args = append(args, contentType)
 		}
 	}
 	query += ` ORDER BY score DESC,id ASC LIMIT ?`

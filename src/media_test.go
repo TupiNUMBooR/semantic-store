@@ -68,12 +68,15 @@ func TestMediaAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	upload := func(path string, b []byte, search bool, status int, filename string) *httptest.ResponseRecorder {
+	upload := func(path string, b []byte, search bool, status int, filename string, filters ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		var body bytes.Buffer
 		m := multipart.NewWriter(&body)
 		if search {
 			m.WriteField("namespaces", `["*"]`)
+			if len(filters) > 0 {
+				m.WriteField("content_type", filters[0])
+			}
 		} else {
 			m.WriteField("namespace", "media")
 		}
@@ -131,6 +134,19 @@ func TestMediaAPI(t *testing.T) {
 		var res struct{ Results []result }
 		if json.Unmarshal(w.Body.Bytes(), &res) != nil || len(res.Results) != 1 || res.Results[0].ID != a.ID || res.Results[0].ContentType != tc.kind || res.Results[0].Text != "" || res.Results[0].Filename != "renamed.jpg" {
 			t.Fatal(w.Body.String())
+		}
+		w = upload("/v1/search", tc.data, true, 200, "query", tc.kind)
+		if json.Unmarshal(w.Body.Bytes(), &res) != nil || len(res.Results) != 1 || res.Results[0].ID != a.ID {
+			t.Fatal(w.Body.String())
+		}
+		w = upload("/v1/search", tc.data, true, 200, "query", "text/*")
+		if json.Unmarshal(w.Body.Bytes(), &res) != nil || len(res.Results) != 0 {
+			t.Fatal(w.Body.String())
+		}
+		before = embeds.Load()
+		upload("/v1/search", tc.data, true, 400, "query", "*/bad")
+		if embeds.Load() != before {
+			t.Fatal("invalid filter called Ollama")
 		}
 		w = httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("POST", "/v1/remove", bytes.NewBufferString(fmt.Sprintf(`{"namespace":"media","id":%d}`, a.ID))))

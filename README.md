@@ -62,6 +62,8 @@ curl -X POST http://localhost:17031/v1/search \
 Поиск по всей базе: `{"query":"...","namespaces":["*"]}` (также `"namespace":"*"`).
 Без фильтра используется `default`. Поля `namespace` и `namespaces` нельзя комбинировать; список должен содержать 1–100 непустых имён, `*` допускается только отдельно. Эмбеддинг запроса вычисляется один раз, сортировка и `limit` общие для всех выбранных пространств.
 
+Фильтр `content_type` (JSON и multipart): `*` или отсутствие поля — все типы; `text/*`, `image/*`, `audio/*` — семейство MIME; `image/avif` — точный MIME. Регистр не важен. Фильтр применяется вместе с namespace до ранжирования и `limit`, независимо от типа запроса. Некорректная маска возвращает HTTP 400.
+
 Пример ответа:
 
 ```json
@@ -87,7 +89,7 @@ curl -F 'namespace=cats' -F 'file=@cat.jpg' http://localhost:17031/v1/ingest
 curl -F 'namespaces=["*"]' -F 'file=@meow.opus' -F 'limit=5' http://localhost:17031/v1/search
 ```
 
-Multipart ingest принимает `file` и необязательный `namespace`. Multipart search принимает `file`, `namespace` или `namespaces` (JSON-массив в строковом поле), и `limit`. Поиск возвращает метаданные, `content_type` и score, а поле `text` присутствует только для текста.
+Multipart ingest принимает `file` и необязательный `namespace`. Multipart search принимает `file`, `namespace` или `namespaces` (JSON-массив в строковом поле), `limit` и `content_type`. Поиск возвращает метаданные, `content_type` и score, а поле `text` присутствует только для текста.
 
 Изображения сохраняются как AVIF (первый кадр, без прозрачности), аудио как Opus в Ogg. Для эмбеддинга сохранённое медиа декодируется в PNG или PCM WAV. При поиске файл преобразуется напрямую в PNG/WAV без записи в базу. Исходники не сохраняются. Дедупликация исходных байтов выполняется до FFmpeg и Ollama. Разные форматы одного содержимого не обязательно считаются дубликатами. Имя файла из multipart сохраняется в `filename` и возвращается в результатах поиска, если известно. Имя не участвует в хеше. При повторной загрузке старой записи без имени оно заполняется без FFmpeg и Ollama; уже заданное имя не заменяется.
 
@@ -145,6 +147,10 @@ curl http://localhost:17031/v1/health
 tools/search.sh "запрос"
 NAMESPACE=book-1 tools/search.sh "запрос"
 NAMESPACE=book-1,book-2 tools/search.sh "запрос" 10
+CONTENT_TYPE='text/*' tools/search.sh "магия"
+CONTENT_TYPE='image/*' tools/search.sh "магия"
+CONTENT_TYPE='audio/*' tools/search.sh "магия"
+CONTENT_TYPE='text/*' tools/search.sh --file cat.jpg
 ```
 
 ```bash

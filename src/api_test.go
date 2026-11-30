@@ -96,6 +96,49 @@ func TestAPI(t *testing.T) {
 			t.Fatal("invalid search called Ollama")
 		}
 	}
+	// Seed mixed content without requiring FFmpeg for the JSON filter tests.
+	for _, ns := range []string{"default", "private"} {
+		for _, kind := range []string{"image/avif", "audio/ogg"} {
+			data := []byte(kind)
+			if _, _, err := s.ingestContent(context.Background(), ns, kind, data, contentHash(kind, data), []float32{1, 0, 0}, "sample"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		body, kind string
+		count      int
+	}{
+		{`{"query":"x","namespaces":["*"],"content_type":"*"}`, "", 5},
+		{`{"query":"x","namespaces":["*"],"content_type":"text/*"}`, "text/plain", 3},
+		{`{"query":"x","namespaces":["*"],"content_type":"image/*","limit":1}`, "image/avif", 1},
+		{`{"query":"x","namespaces":["default","private"],"content_type":"audio/ogg"}`, "audio/ogg", 2},
+		{`{"query":"x","namespace":"private","content_type":"IMAGE/AVIF"}`, "image/avif", 1},
+		{`{"query":"x","namespace":"missing","content_type":"image/*"}`, "", 0},
+		{`{"query":"x","namespaces":["*"],"content_type":"video/*"}`, "", 0},
+	} {
+		w := request("POST", "/v1/search", tc.body, 200)
+		var got struct{ Results []result }
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Results) != tc.count {
+			t.Fatalf("filter %s: %s", tc.body, w.Body)
+		}
+		for _, r := range got.Results {
+			if tc.kind != "" && r.ContentType != tc.kind {
+				t.Fatalf("wrong type: %+v", r)
+			}
+		}
+	}
+	for _, value := range []string{"image", "*/avif", "image/a*", "image/", "image/*;x=y", "image/*/x"} {
+		before := embeds.Load()
+		request("POST", "/v1/search", fmt.Sprintf(`{"query":"x","content_type":%q}`, value), 400)
+		if embeds.Load() != before {
+			t.Fatal("invalid filter called Ollama")
+		}
+	}
+	// Remove synthetic media so the remaining existing assertions are unchanged.
+	if _, err := s.db.Exec(`DELETE FROM chunks WHERE content_type != 'text/plain'`); err != nil {
+		t.Fatal(err)
+	}
 	removeBody := fmt.Sprintf(`{"id":%d}`, entry.ID)
 	w = request("POST", "/v1/remove", fmt.Sprintf(`{"namespace":"private","id":%d}`, entry.ID), 200)
 	if w.Body.String() != "{\"removed\":0}\n" {

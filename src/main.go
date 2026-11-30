@@ -40,10 +40,11 @@ type removeRequest struct {
 	ID        int64  `json:"id"`
 }
 type searchRequest struct {
-	Namespaces []string `json:"namespaces"`
-	Namespace  string   `json:"namespace"`
-	Query      string   `json:"query"`
-	Limit      int      `json:"limit"`
+	Namespaces  []string `json:"namespaces"`
+	Namespace   string   `json:"namespace"`
+	Query       string   `json:"query"`
+	Limit       int      `json:"limit"`
+	ContentType string   `json:"content_type"`
 }
 
 func namespace(s string) string {
@@ -161,6 +162,7 @@ func (a *application) search(w http.ResponseWriter, r *http.Request) {
 		}
 		file, filename = data, name
 		p.Namespace = fields["namespace"]
+		p.ContentType = fields["content_type"]
 		if raw, exists := fields["namespaces"]; exists {
 			if json.Unmarshal([]byte(raw), &p.Namespaces) != nil || p.Namespaces == nil {
 				problem(w, 400, "namespaces must be a JSON array")
@@ -201,6 +203,11 @@ func (a *application) search(w http.ResponseWriter, r *http.Request) {
 	if len(ns) == 1 && ns[0] == "*" {
 		ns = nil
 	}
+	if !validContentType(p.ContentType) {
+		problem(w, 400, "invalid content_type; expected MIME type, type/* or *")
+		return
+	}
+	p.ContentType = strings.ToLower(p.ContentType)
 	var input any = p.Query
 	if file != nil {
 		_, _, mediaInput, err := processMedia(r.Context(), filename, file, false)
@@ -217,7 +224,7 @@ func (a *application) search(w http.ResponseWriter, r *http.Request) {
 		problem(w, 502, "embedding failed")
 		return
 	}
-	out, e := a.storage.search(r.Context(), ns, v, p.Limit)
+	out, e := a.storage.search(r.Context(), ns, v, p.Limit, p.ContentType)
 	if e != nil {
 		logger.Error("search: %v", e)
 		problem(w, 500, "storage failed")
@@ -340,4 +347,23 @@ func (a *application) getContent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.Write(data)
+}
+
+// Accept exact MIME types and a wildcard only in the subtype position.
+func validContentType(value string) bool {
+	if value == "" || value == "*" {
+		return true
+	}
+	major, minor, ok := strings.Cut(value, "/")
+	if !ok || major == "" || minor == "" || strings.Contains(major, "*") || (minor != "*" && strings.Contains(minor, "*")) {
+		return false
+	}
+	for _, token := range []string{major, minor} {
+		for _, c := range token {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("!#$&^_.+-*", c)) {
+				return false
+			}
+		}
+	}
+	return true
 }

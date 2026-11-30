@@ -2,6 +2,7 @@
 # search.sh
 # Usage: search.sh QUERY [LIMIT] | --file FILE [LIMIT]
 # NAMESPACE=* (default), book-1, or book-1,book-2
+# CONTENT_TYPE=* (default), text/*, image/*, audio/*, or exact MIME type
 # DOWNLOAD=true replaces the contents of data/search/ with the downloaded results.
 # OPEN=true opens the first downloaded image in VS Code.
 set -euo pipefail
@@ -21,11 +22,11 @@ url="${SEMANTIC_STORE_URL:-http://127.0.0.1:17031}"
 http=(curl -fsS --connect-timeout 10 --max-time 300)
 ns="$(jq -nc --arg ns "${NAMESPACE:-*}" '$ns|split(",")')"
 if [[ "${1:-}" == --file ]]; then
-  response="$("${http[@]}" --form-string "namespaces=$ns" --form-string "limit=${3:-5}" \
+  response="$("${http[@]}" --form-string "namespaces=$ns" --form-string "limit=${3:-5}" --form-string "content_type=${CONTENT_TYPE:-*}" \
     -F 'file=@-;filename=upload' "${url%/}/v1/search" < "$2")"
 else
-  response="$(jq -nc --arg query "$1" --argjson ns "$ns" --argjson limit "${2:-5}" \
-    '{query:$query,namespaces:$ns,limit:$limit}' |
+  response="$(jq -nc --arg query "$1" --argjson ns "$ns" --argjson limit "${2:-5}" --arg type "${CONTENT_TYPE:-*}" \
+    '{query:$query,namespaces:$ns,limit:$limit,content_type:$type}' |
     "${http[@]}" -H 'Content-Type: application/json' --data-binary @- "${url%/}/v1/search")"
 fi
 jq . <<< "$response"

@@ -54,7 +54,7 @@ func readMedia(w http.ResponseWriter, r *http.Request, search bool) (map[string]
 				problem(w, 413, "file too large")
 				return nil, nil, "", false
 			}
-		} else if part.FileName() == "" && (name == "namespace" || search && (name == "namespaces" || name == "limit")) {
+		} else if part.FileName() == "" && (name == "namespace" || search && (name == "namespaces" || name == "limit" || name == "content_type")) {
 			if _, exists := fields[name]; exists {
 				return fail(fmt.Errorf("duplicate field %s", name))
 			}
