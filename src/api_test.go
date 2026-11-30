@@ -8,15 +8,18 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
 func TestAPI(t *testing.T) {
+	var embeds atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/tags":
 			w.Write([]byte(`{"models":[{"name":"test:latest"}]}`))
 		case "/api/embed":
+			embeds.Add(1)
 			w.Write([]byte(`{"embeddings":[[1,0,0]]}`))
 		default:
 			http.NotFound(w, r)
@@ -39,14 +42,24 @@ func TestAPI(t *testing.T) {
 		return w
 	}
 	request("GET", "/v1/health", "", 200)
-	created := request("POST", "/v1/ingest", `{"text":"public"}`, 200)
+	created := request("POST", "/v1/ingest", `{"text":"public"}`, 201)
 	var entry struct {
-		ID int64 `json:"id"`
+		ID      int64 `json:"id"`
+		Created bool  `json:"created"`
 	}
-	if err := json.Unmarshal(created.Body.Bytes(), &entry); err != nil || entry.ID <= 0 {
+	if err := json.Unmarshal(created.Body.Bytes(), &entry); err != nil || entry.ID <= 0 || !entry.Created {
 		t.Fatalf("ingest: %s", created.Body)
 	}
-	request("POST", "/v1/ingest", `{"namespace":"private","text":"private"}`, 200)
+	before := embeds.Load()
+	duplicate := request("POST", "/v1/ingest", `{"namespace":"default","text":"public"}`, 200)
+	var repeated struct {
+		ID      int64 `json:"id"`
+		Created bool  `json:"created"`
+	}
+	if err := json.Unmarshal(duplicate.Body.Bytes(), &repeated); err != nil || repeated.ID != entry.ID || repeated.Created || embeds.Load() != before {
+		t.Fatalf("duplicate: %s", duplicate.Body)
+	}
+	request("POST", "/v1/ingest", `{"namespace":"private","text":"public"}`, 201)
 	w := request("POST", "/v1/search", `{"query":"test"}`, 200)
 	var response struct{ Results []result }
 	if e = json.Unmarshal(w.Body.Bytes(), &response); e != nil || len(response.Results) != 1 || response.Results[0].Text != "public" || response.Results[0].ID != entry.ID {

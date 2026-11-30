@@ -121,6 +121,7 @@ benchmark() {
   for text in "${texts[@]}"; do
     post ingest "$(payload "$text")"
     id="$(jq -er '.id | select(type == "number" and . > 0 and floor == .)' <<< "$body")"
+    jq -e '.created == true' >/dev/null <<< "$body"
     record_ids+=("$id")
     ingest_times+=("$elapsed")
   done

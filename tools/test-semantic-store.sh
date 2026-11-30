@@ -58,8 +58,13 @@ echo '=== INGEST ==='
 for text in "${texts[@]}"; do
   post ingest "$(payload "$text")"
   id="$(jq -er '.id | select(type == "number" and . > 0 and floor == .)' <<< "$body")"
+  jq -e '.created == true' >/dev/null <<< "$body"
   record_ids+=("$id")
 done
+
+echo '=== DEDUPLICATION ==='
+post ingest "$(payload "${texts[0]}")"
+jq -e --argjson id "${record_ids[0]}" '.id == $id and .created == false' >/dev/null <<< "$body"
 
 echo '=== SEMANTIC SEARCH ==='
 for query in \

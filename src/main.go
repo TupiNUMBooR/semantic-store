@@ -95,19 +95,34 @@ func (a *application) ingest(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "text required")
 		return
 	}
+	ns := namespace(p.Namespace)
+	id, e := a.storage.find(r.Context(), ns, p.Text)
+	if e != nil {
+		logger.Error("ingest lookup: %v", e)
+		problem(w, 500, "storage failed")
+		return
+	}
+	if id != 0 {
+		reply(w, 200, map[string]any{"id": id, "created": false})
+		return
+	}
 	v, e := a.ollama.embed(r.Context(), p.Text)
 	if e != nil {
 		logger.Error("ingest embedding: %v", e)
 		problem(w, 502, "embedding failed")
 		return
 	}
-	id, e := a.storage.ingest(r.Context(), namespace(p.Namespace), p.Text, v)
+	id, created, e := a.storage.ingest(r.Context(), ns, p.Text, v)
 	if e != nil {
 		logger.Error("ingest: %v", e)
 		problem(w, 500, "storage failed")
 		return
 	}
-	reply(w, 200, map[string]int64{"id": id})
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	reply(w, status, map[string]any{"id": id, "created": created})
 }
 func (a *application) remove(w http.ResponseWriter, r *http.Request) {
 	var p removeRequest

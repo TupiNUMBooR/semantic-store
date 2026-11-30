@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
 	"fmt"
@@ -50,7 +51,7 @@ func openStore(ctx context.Context, path, model string, dim int) (*store, error)
 		tx.Rollback()
 		return fail(fmt.Errorf("database embedding model or dimensions mismatch: %s/%d", m, d))
 	}
-	if _, e = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, namespace TEXT NOT NULL, text TEXT NOT NULL, embedding BLOB NOT NULL); CREATE INDEX IF NOT EXISTS chunks_namespace ON chunks(namespace);`); e != nil {
+	if _, e = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, namespace TEXT NOT NULL, text TEXT NOT NULL, embedding BLOB NOT NULL, content_hash BLOB NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS chunks_content_hash ON chunks(namespace,content_hash);`); e != nil {
 		tx.Rollback()
 		return fail(e)
 	}
@@ -78,16 +79,43 @@ func (s *store) vector(v []float32) ([]byte, error) {
 	}
 	return b, nil
 }
-func (s *store) ingest(ctx context.Context, ns, text string, v []float32) (int64, error) {
+func (s *store) find(ctx context.Context, ns, text string) (int64, error) {
+	hash := sha256.Sum256([]byte(text))
+	var id int64
+	e := s.db.QueryRowContext(ctx, `SELECT id FROM chunks WHERE namespace=? AND content_hash=?`, ns, hash[:]).Scan(&id)
+	if e == sql.ErrNoRows {
+		return 0, nil
+	}
+	return id, e
+}
+func (s *store) ingest(ctx context.Context, ns, text string, v []float32) (int64, bool, error) {
 	b, e := s.vector(v)
 	if e != nil {
-		return 0, e
+		return 0, false, e
 	}
-	r, e := s.db.ExecContext(ctx, `INSERT INTO chunks(namespace,text,embedding) VALUES(?,?,?)`, ns, text, b)
+	hash := sha256.Sum256([]byte(text))
+	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
-		return 0, e
+		return 0, false, e
 	}
-	return r.LastInsertId()
+	defer tx.Rollback()
+	r, e := tx.ExecContext(ctx, `INSERT INTO chunks(namespace,text,embedding,content_hash) VALUES(?,?,?,?) ON CONFLICT(namespace,content_hash) DO NOTHING`, ns, text, b, hash[:])
+	if e != nil {
+		return 0, false, e
+	}
+	n, e := r.RowsAffected()
+	if e != nil {
+		return 0, false, e
+	}
+	var id int64
+	e = tx.QueryRowContext(ctx, `SELECT id FROM chunks WHERE namespace=? AND content_hash=?`, ns, hash[:]).Scan(&id)
+	if e != nil {
+		return 0, false, e
+	}
+	if e = tx.Commit(); e != nil {
+		return 0, false, e
+	}
+	return id, n == 1, nil
 }
 func (s *store) remove(ctx context.Context, ns string, id int64) (int64, error) {
 	r, e := s.db.ExecContext(ctx, `DELETE FROM chunks WHERE namespace=? AND id=?`, ns, id)
