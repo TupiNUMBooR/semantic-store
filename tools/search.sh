@@ -2,7 +2,8 @@
 # search.sh
 # Usage: search.sh QUERY [LIMIT] | --file FILE [LIMIT]
 # NAMESPACE=* (default), book-1, or book-1,book-2
-# DOWNLOAD=true, OPEN=true; media saved in data/search/
+# DOWNLOAD=true replaces the contents of data/search/ with the downloaded results.
+# OPEN=true opens the first downloaded image in VS Code.
 set -euo pipefail
 
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
@@ -30,7 +31,14 @@ fi
 jq . <<< "$response"
 [[ "${DOWNLOAD:-true}" == true ]] || exit 0
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+search_dir="$root/data/search"
+if [[ -d "$search_dir" ]]; then
+  [[ "$(cd -- "$search_dir" && pwd -P)" == "$search_dir" ]] ||
+    { echo "Cannot clear search results outside $search_dir" >&2; exit 1; }
+  rm -rf -- "$search_dir"/*
+fi
+
 dir= first= failed=0
 while IFS= read -r entry; do
   id="$(jq -er '.value.id' <<< "$entry")"
@@ -44,29 +52,29 @@ while IFS= read -r entry; do
     *) continue ;;
   esac
   if [[ -z "$dir" ]]; then
-    mkdir -p "$root/data/search"
-    dir="$(mktemp -d "$root/data/search/$(date +%Y%m%d-%H%M%S)-XXXXXX")"
+    dir="$search_dir"
+    mkdir -p -- "$dir"
   fi
   name="$(jq -r '.value.filename // "" | sub("\\.[^.]*$"; "") | gsub("[^a-zA-Z0-9_.-]"; "_") | .[0:80]' <<< "$entry")"
   suffix="${name:+-$name}"
   printf -v path '%s/%02d-%s-%s%s.%s' "$dir" "$rank" "$safe" "$id" "$suffix" "$ext"
-  if "${http[@]}" -o "$path.part" "${url%/}/v1/content/$id?namespace=$encoded"; then
-    mv -- "$path.part" "$path"
+  part="$(mktemp -- "$path.XXXXXX.part")"
+  if "${http[@]}" -o "$part" "${url%/}/v1/content/$id?namespace=$encoded"; then
+    mv -f -- "$part" "$path"
     if [[ "$ext" == avif && -z "$first" ]]; then
       first="$path"
     fi
   else
-    rm -f -- "$path.part"
+    rm -f -- "$part"
     failed=1
     echo "Download failed: $id" >&2
   fi
-done < <(jq -c '.results|to_entries[]|select(.value.content_type=="image/avif" or .value.content_type=="audio/ogg")' <<< "$response")
+done < <(jq -c '.results | to_entries[] |
+  select(.value.content_type == "image/avif" or .value.content_type == "audio/ogg")' <<< "$response")
 if [[ -n "$dir" ]]; then
   printf 'Media: %s\n' "$dir" >&2
 fi
 if [[ "${OPEN:-true}" == true && -n "$first" ]]; then
-  if ! command -v xdg-open >/dev/null || ! xdg-open "$first" >/dev/null 2>&1; then
-    printf 'Open manually: %s\n' "$first" >&2
-  fi
+  (cd -- "$root" && code "./${first#"$root"/}") >&2
 fi
 exit "$failed"

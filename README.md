@@ -156,7 +156,7 @@ OPEN=false tools/search.sh "кошка"
 NAMESPACE=cats tools/get-content.sh 42 cat.avif
 ```
 
-`search.sh` выводит JSON в stdout и скачивает найденные медиа в отдельный каталог `data/search/` с именами `rank-namespace-id-filename.ext` (без исходного расширения; если имя неизвестно — `rank-namespace-id.ext`). По умолчанию открывает первое изображение через `xdg-open`, но не аудио. Путь и ошибки открытия выводятся в stderr. `DOWNLOAD=false` отключает скачивание, `OPEN=false` отключает открытие. В WSL нужен настроенный `xdg-open`. `get-content.sh ID [OUTPUT]` без OUTPUT отдаёт байты в stdout.
+`search.sh` выводит JSON в stdout. После успешного запроса он очищает `data/search/*` и скачивает найденные медиафайлы прямо в `data/search/` с именами `rank-namespace-id-filename.ext`. Аргумент `LIMIT` задаёт лимит результатов в ответе API, по умолчанию 5. Из исходного имени убирается расширение, а если имя неизвестно, используется `rank-namespace-id.ext`. Для первого изображения скрипт по умолчанию вызывает `code ./data/search/…` из корня проекта. Путь и вывод `code` идут в stderr. `DOWNLOAD=false` отключает очистку и скачивание, `OPEN=false` отключает открытие. `get-content.sh ID [OUTPUT]` без OUTPUT отдаёт байты в stdout.
 
 ```bash
 tools/extract-text.sh book.pdf
