@@ -1,20 +1,44 @@
 #!/usr/bin/env bash
-# Usage: search.sh QUERY [LIMIT]
+# Usage: search.sh QUERY [LIMIT] | --file FILE [LIMIT]
 # NAMESPACE=* (default), book-1, or book-1,book-2
+# DOWNLOAD=true, OPEN=true; media saved in data/search/
 set -euo pipefail
-
-if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
-  cat -- "${BASH_SOURCE[0]}"
-  exit
-fi
-
-[[ $# -ge 1 && $# -le 2 ]] || { echo "Expected query [limit]" >&2; exit 2; }
-
+if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then cat -- "${BASH_SOURCE[0]}"; exit; fi
 url="${SEMANTIC_STORE_URL:-http://127.0.0.1:17031}"
-
-jq -nc --arg query "$1" --arg ns "${NAMESPACE:-*}" \
-  --argjson limit "${2:-5}" \
-  '{query:$query,namespaces:($ns|split(",")),limit:$limit}' |
-  curl -fsS --connect-timeout 10 --max-time 300 \
-    -H 'Content-Type: application/json' \
-    --data-binary @- "${url%/}/v1/search" | jq .
+http=(curl -fsS --connect-timeout 10 --max-time 300)
+ns="$(jq -nc --arg ns "${NAMESPACE:-*}" '$ns|split(",")')"
+if [[ "${1:-}" == --file ]]; then
+  [[ $# -ge 2 && $# -le 3 && -f "$2" ]] || { echo 'Expected --file FILE [LIMIT]' >&2; exit 2; }
+  response="$("${http[@]}" --form-string "namespaces=$ns" --form-string "limit=${3:-5}" -F 'file=@-;filename=upload' "${url%/}/v1/search" < "$2")"
+else
+  [[ $# -ge 1 && $# -le 2 ]] || { echo 'Expected query [limit]' >&2; exit 2; }
+  response="$(jq -nc --arg query "$1" --argjson ns "$ns" --argjson limit "${2:-5}" '{query:$query,namespaces:$ns,limit:$limit}' | "${http[@]}" -H 'Content-Type: application/json' --data-binary @- "${url%/}/v1/search")"
+fi
+jq . <<< "$response"
+[[ "${DOWNLOAD:-true}" == true ]] || exit 0
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+dir= first= failed=0
+while IFS= read -r entry; do
+  id="$(jq -er '.value.id' <<< "$entry")"
+  rank="$(jq -er '.key+1' <<< "$entry")"
+  encoded="$(jq -er '.value.namespace|@uri' <<< "$entry")"
+  safe="$(jq -er '.value.namespace|gsub("[^a-zA-Z0-9_-]";"_")|.[0:80]' <<< "$entry")"
+  type="$(jq -er '.value.content_type' <<< "$entry")"
+  case "$type" in image/avif) ext=avif;; audio/ogg) ext=opus;; *) continue;; esac
+  if [[ -z "$dir" ]]; then
+    mkdir -p "$root/data/search"
+    dir="$(mktemp -d "$root/data/search/$(date +%Y%m%d-%H%M%S)-XXXXXX")"
+  fi
+  printf -v path '%s/%02d-%s-%s.%s' "$dir" "$rank" "$safe" "$id" "$ext"
+  if "${http[@]}" -o "$path.part" "${url%/}/v1/content/$id?namespace=$encoded"; then
+    mv -- "$path.part" "$path"
+    if [[ "$ext" == avif && -z "$first" ]]; then first="$path"; fi
+  else
+    rm -f -- "$path.part"; failed=1; echo "Download failed: $id" >&2
+  fi
+done < <(jq -c '.results|to_entries[]|select(.value.content_type=="image/avif" or .value.content_type=="audio/ogg")' <<< "$response")
+if [[ -n "$dir" ]]; then printf 'Media: %s\n' "$dir" >&2; fi
+if [[ "${OPEN:-true}" == true && -n "$first" ]]; then
+  if ! command -v xdg-open >/dev/null || ! xdg-open "$first" >/dev/null 2>&1; then printf 'Open manually: %s\n' "$first" >&2; fi
+fi
+exit "$failed"

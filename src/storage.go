@@ -19,10 +19,11 @@ type store struct {
 	dimensions int
 }
 type result struct {
-	Namespace string  `json:"namespace"`
-	ID        int64   `json:"id"`
-	Text      string  `json:"text"`
-	Score     float64 `json:"score"`
+	Namespace   string  `json:"namespace"`
+	ID          int64   `json:"id"`
+	ContentType string  `json:"content_type"`
+	Text        string  `json:"text,omitempty"`
+	Score       float64 `json:"score"`
 }
 
 var registerVec sync.Once
@@ -53,9 +54,13 @@ func openStore(ctx context.Context, path, model string, dim int) (*store, error)
 		tx.Rollback()
 		return fail(fmt.Errorf("database embedding model or dimensions mismatch: %s/%d", m, d))
 	}
-	if _, e = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, namespace TEXT NOT NULL, text TEXT NOT NULL, embedding BLOB NOT NULL, content_hash BLOB NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS chunks_content_hash ON chunks(namespace,content_hash);`); e != nil {
+	if _, e = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, namespace TEXT NOT NULL, content_type TEXT NOT NULL, content BLOB NOT NULL, embedding BLOB NOT NULL, content_hash BLOB NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS chunks_content_hash ON chunks(namespace,content_hash);`); e != nil {
 		tx.Rollback()
 		return fail(e)
+	}
+	if _, e = tx.ExecContext(ctx, `SELECT content_type, content FROM chunks LIMIT 0`); e != nil {
+		tx.Rollback()
+		return fail(fmt.Errorf("incompatible database schema; use a new SQLITE_FILENAME: %w", e))
 	}
 	if e = tx.Commit(); e != nil {
 		return fail(e)
@@ -82,7 +87,18 @@ func (s *store) vector(v []float32) ([]byte, error) {
 	return b, nil
 }
 func (s *store) find(ctx context.Context, ns, text string) (int64, error) {
-	hash := sha256.Sum256([]byte(text))
+	return s.findHash(ctx, ns, contentHash("text", []byte(text)))
+}
+func contentHash(kind string, data []byte) [32]byte {
+	h := sha256.New()
+	h.Write([]byte(kind))
+	h.Write([]byte{0})
+	h.Write(data)
+	var sum [32]byte
+	copy(sum[:], h.Sum(nil))
+	return sum
+}
+func (s *store) findHash(ctx context.Context, ns string, hash [32]byte) (int64, error) {
 	var id int64
 	e := s.db.QueryRowContext(ctx, `SELECT id FROM chunks WHERE namespace=? AND content_hash=?`, ns, hash[:]).Scan(&id)
 	if e == sql.ErrNoRows {
@@ -91,17 +107,19 @@ func (s *store) find(ctx context.Context, ns, text string) (int64, error) {
 	return id, e
 }
 func (s *store) ingest(ctx context.Context, ns, text string, v []float32) (int64, bool, error) {
+	return s.ingestContent(ctx, ns, "text/plain", []byte(text), contentHash("text", []byte(text)), v)
+}
+func (s *store) ingestContent(ctx context.Context, ns, contentType string, content []byte, hash [32]byte, v []float32) (int64, bool, error) {
 	b, e := s.vector(v)
 	if e != nil {
 		return 0, false, e
 	}
-	hash := sha256.Sum256([]byte(text))
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return 0, false, e
 	}
 	defer tx.Rollback()
-	r, e := tx.ExecContext(ctx, `INSERT INTO chunks(namespace,text,embedding,content_hash) VALUES(?,?,?,?) ON CONFLICT(namespace,content_hash) DO NOTHING`, ns, text, b, hash[:])
+	r, e := tx.ExecContext(ctx, `INSERT INTO chunks(namespace,content_type,content,embedding,content_hash) VALUES(?,?,?,?,?) ON CONFLICT(namespace,content_hash) DO NOTHING`, ns, contentType, content, b, hash[:])
 	if e != nil {
 		return 0, false, e
 	}
@@ -131,7 +149,7 @@ func (s *store) search(ctx context.Context, ns []string, v []float32, limit int)
 	if e != nil {
 		return nil, e
 	}
-	query := `SELECT id, namespace, text, 1.0-vec_distance_cosine(embedding,?) AS score FROM chunks`
+	query := `SELECT id, namespace, content_type, CASE WHEN content_type='text/plain' THEN CAST(content AS TEXT) ELSE '' END, 1.0-vec_distance_cosine(embedding,?) AS score FROM chunks`
 	args := []any{b}
 	if len(ns) > 0 {
 		query += ` WHERE namespace IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ns)), ",") + `)`
@@ -149,10 +167,17 @@ func (s *store) search(ctx context.Context, ns []string, v []float32, limit int)
 	out := []result{}
 	for rows.Next() {
 		var r result
-		if e = rows.Scan(&r.ID, &r.Namespace, &r.Text, &r.Score); e != nil {
+		if e = rows.Scan(&r.ID, &r.Namespace, &r.ContentType, &r.Text, &r.Score); e != nil {
 			return nil, e
 		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+func (s *store) content(ctx context.Context, ns string, id int64) (string, []byte, error) {
+	var kind string
+	var data []byte
+	e := s.db.QueryRowContext(ctx, `SELECT content_type, content FROM chunks WHERE namespace=? AND id=?`, ns, id).Scan(&kind, &data)
+	return kind, data, e
 }

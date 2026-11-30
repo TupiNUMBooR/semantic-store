@@ -2,16 +2,19 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -82,12 +85,17 @@ func (a *application) routes() http.Handler {
 	mux.HandleFunc("POST /v1/remove", a.remove)
 	mux.HandleFunc("POST /v1/search", a.search)
 	mux.HandleFunc("GET /v1/health", a.health)
+	mux.HandleFunc("GET /v1/content/{id}", a.getContent)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		logger.Debug("%s %s", r.Method, r.URL.Path)
 		mux.ServeHTTP(w, r)
 	})
 }
 func (a *application) ingest(w http.ResponseWriter, r *http.Request) {
+	if isMultipart(r) {
+		a.ingestMedia(w, r)
+		return
+	}
 	var p textRequest
 	if !decode(w, r, &p) {
 		return
@@ -144,13 +152,36 @@ func (a *application) remove(w http.ResponseWriter, r *http.Request) {
 }
 func (a *application) search(w http.ResponseWriter, r *http.Request) {
 	var p searchRequest
-	if !decode(w, r, &p) {
+	var file []byte
+	var filename string
+	if isMultipart(r) {
+		fields, data, name, ok := readMedia(w, r, true)
+		if !ok {
+			return
+		}
+		file, filename = data, name
+		p.Namespace = fields["namespace"]
+		if raw, exists := fields["namespaces"]; exists {
+			if json.Unmarshal([]byte(raw), &p.Namespaces) != nil || p.Namespaces == nil {
+				problem(w, 400, "namespaces must be a JSON array")
+				return
+			}
+		}
+		if raw, exists := fields["limit"]; exists {
+			var err error
+			p.Limit, err = strconv.Atoi(raw)
+			if err != nil {
+				problem(w, 400, "invalid limit")
+				return
+			}
+		}
+	} else if !decode(w, r, &p) {
 		return
 	}
 	if p.Limit == 0 {
 		p.Limit = 5
 	}
-	if strings.TrimSpace(p.Query) == "" || p.Limit < 1 || p.Limit > 100 {
+	if (file == nil && strings.TrimSpace(p.Query) == "") || p.Limit < 1 || p.Limit > 100 {
 		problem(w, 400, "query required; limit must be 1–100")
 		return
 	}
@@ -170,7 +201,17 @@ func (a *application) search(w http.ResponseWriter, r *http.Request) {
 	if len(ns) == 1 && ns[0] == "*" {
 		ns = nil
 	}
-	v, e := a.ollama.embed(r.Context(), p.Query)
+	var input any = p.Query
+	if file != nil {
+		_, _, mediaInput, err := processMedia(r.Context(), filename, file, false)
+		if err != nil {
+			logger.Error("search media: %v", err)
+			problem(w, 422, "media conversion failed or unsupported format")
+			return
+		}
+		input = mediaInput
+	}
+	v, e := a.ollama.embed(r.Context(), input)
 	if e != nil {
 		logger.Error("search embedding: %v", e)
 		problem(w, 502, "embedding failed")
@@ -273,4 +314,30 @@ func main() {
 		logger.Error("%v", e)
 		os.Exit(1)
 	}
+}
+
+func isMultipart(r *http.Request) bool {
+	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return kind == "multipart/form-data"
+}
+func (a *application) getContent(w http.ResponseWriter, r *http.Request) {
+	id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if e != nil || id <= 0 {
+		problem(w, 400, "positive id required")
+		return
+	}
+	kind, data, e := a.storage.content(r.Context(), namespace(r.URL.Query().Get("namespace")), id)
+	if errors.Is(e, sql.ErrNoRows) {
+		problem(w, 404, "content not found")
+		return
+	}
+	if e != nil {
+		logger.Error("content: %v", e)
+		problem(w, 500, "storage failed")
+		return
+	}
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Write(data)
 }

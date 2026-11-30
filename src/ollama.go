@@ -84,9 +84,9 @@ func (o *ollama) prepare(ctx context.Context) error {
 	}
 	return nil
 }
-func (o *ollama) embed(ctx context.Context, text string) ([]float32, error) {
+func (o *ollama) embed(ctx context.Context, input any) ([]float32, error) {
 	var r struct{ Embeddings [][]float32 }
-	e := o.call(ctx, "POST", "/api/embed", map[string]any{"model": o.model, "input": text, "truncate": false}, &r)
+	e := o.call(ctx, "POST", "/api/embed", map[string]any{"model": o.model, "input": input, "truncate": false}, &r)
 	if e != nil {
 		return nil, e
 	}

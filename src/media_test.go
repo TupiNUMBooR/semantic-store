@@ -1,0 +1,139 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+)
+
+func TestMediaAPI(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg unavailable")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe unavailable")
+	}
+	var embeds atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input map[string]string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		for kind, b64 := range req.Input {
+			b, err := base64.StdEncoding.DecodeString(b64)
+			if err != nil || len(b) < 12 {
+				t.Error("invalid media input")
+				continue
+			}
+			if kind == "image" && !bytes.HasPrefix(b, []byte("\x89PNG")) {
+				t.Error("expected PNG")
+			}
+			if kind == "audio" && (!bytes.HasPrefix(b, []byte("RIFF")) || string(b[8:12]) != "WAVE") {
+				t.Error("expected WAV")
+			}
+		}
+		embeds.Add(1)
+		w.Write([]byte(`{"embeddings":[[1,0,0]]}`))
+	}))
+	defer upstream.Close()
+	s, err := openStore(context.Background(), filepath.Join(t.TempDir(), "media.sqlite"), "test", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	handler := (&application{s, newOllama(upstream.URL, "test")}).routes()
+	var img bytes.Buffer
+	if err = png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 32, 32))); err != nil {
+		t.Fatal(err)
+	}
+	wavPath := filepath.Join(t.TempDir(), "tone.wav")
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.2", wavPath).CombinedOutput(); err != nil {
+		t.Fatalf("fixture: %v %s", err, out)
+	}
+	wav, err := os.ReadFile(wavPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := func(path string, b []byte, search bool, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		var body bytes.Buffer
+		m := multipart.NewWriter(&body)
+		if search {
+			m.WriteField("namespaces", `["*"]`)
+		} else {
+			m.WriteField("namespace", "media")
+		}
+		p, e := m.CreateFormFile("file", "upload")
+		if e != nil {
+			t.Fatal(e)
+		}
+		p.Write(b)
+		m.Close()
+		r := httptest.NewRequest("POST", path, &body)
+		r.Header.Set("Content-Type", m.FormDataContentType())
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+		return w
+	}
+	for _, tc := range []struct {
+		data []byte
+		kind string
+	}{{img.Bytes(), "image/avif"}, {wav, "audio/ogg"}} {
+		w := upload("/v1/ingest", tc.data, false, 201)
+		var a struct {
+			ID      int64
+			Created bool
+		}
+		if json.Unmarshal(w.Body.Bytes(), &a) != nil || !a.Created || a.ID <= 0 {
+			t.Fatal(w.Body.String())
+		}
+		before := embeds.Load()
+		w = upload("/v1/ingest", tc.data, false, 200)
+		var dup struct {
+			ID      int64
+			Created bool
+		}
+		if json.Unmarshal(w.Body.Bytes(), &dup) != nil || dup.ID != a.ID || dup.Created || before != embeds.Load() {
+			t.Fatal("duplicate", w.Body.String())
+		}
+		path := fmt.Sprintf("/v1/content/%d?namespace=media", a.ID)
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 || w.Header().Get("Content-Type") != tc.kind || w.Body.Len() == 0 {
+			t.Fatal("get content", w.Code)
+		}
+		w = upload("/v1/search", tc.data, true, 200)
+		var res struct{ Results []result }
+		if json.Unmarshal(w.Body.Bytes(), &res) != nil || len(res.Results) != 1 || res.Results[0].ID != a.ID || res.Results[0].ContentType != tc.kind || res.Results[0].Text != "" {
+			t.Fatal(w.Body.String())
+		}
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("POST", "/v1/remove", bytes.NewBufferString(fmt.Sprintf(`{"namespace":"media","id":%d}`, a.ID))))
+		if w.Code != 200 {
+			t.Fatal(w.Body.String())
+		}
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 404 {
+			t.Fatal("expected 404")
+		}
+	}
+	upload("/v1/ingest", []byte("not media"), false, 422)
+}

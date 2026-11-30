@@ -11,9 +11,9 @@
 ![Top Lang](https://img.shields.io/github/languages/top/TupiNUMBooR/semantic-store?logo=go)
 ![License](https://img.shields.io/github/license/TupiNUMBooR/semantic-store)
 
-Легковесное семантическое хранилище с REST API для добавления, удаления и поиска текстов по смыслу.
+Легковесное семантическое хранилище с REST API для добавления, удаления и поиска текстов, изображений и аудио по смыслу.
 
-Работает на Go, SQLite, sqlite-vec и Ollama.
+Работает на Go, SQLite, sqlite-vec, FFmpeg и Ollama.
 
 ## Быстрый запуск
 
@@ -40,7 +40,7 @@ docker compose up -d
 
 ### Ingest
 
-Добавление текстового фрагмента и его эмбеддинга. Ответ при создании (`201 Created`): `{"id":42,"created":true}`. Повторная загрузка идентичного текста в том же namespace возвращает `200 OK` и `{"id":42,"created":false}` без обращения к Ollama. Сравнение по SHA-256 точных UTF-8 байтов текста, без нормализации.
+Добавление текстового фрагмента и его эмбеддинга. Ответ при создании (`201 Created`): `{"id":42,"created":true}`. Повторная загрузка идентичного текста в том же namespace возвращает `200 OK` и `{"id":42,"created":false}` без обращения к Ollama. Сравнение по SHA-256 с префиксом типа (`text` или `media`, затем нулевой байт) и точным исходным содержимым, без нормализации.
 
 ```bash
 curl -X POST http://localhost:17031/v1/ingest \
@@ -50,7 +50,7 @@ curl -X POST http://localhost:17031/v1/ingest \
 
 ### Search
 
-Поиск семантически близких текстовых фрагментов. `limit` по умолчанию равен 5, допустимый диапазон 1–100. `score` — косинусная близость, а не вероятность.
+Поиск семантически близких объектов. `limit` по умолчанию равен 5, допустимый диапазон 1–100. `score` — косинусная близость, а не вероятность.
 
 ```bash
 curl -X POST http://localhost:17031/v1/search \
@@ -70,12 +70,36 @@ curl -X POST http://localhost:17031/v1/search \
     {
       "id": 42,
       "namespace": "default",
+      "content_type": "text/plain",
       "text": "Медитация помогает развивать осознанность.",
       "score": 0.87
     }
   ]
 }
 ```
+
+### Media
+
+Для изображений и аудио используйте модель с мультимодальным embedding API, например `embeddinggemma-2:740m`. Текстовые модели остаются пригодны для текстового поиска.
+
+```bash
+curl -F 'namespace=cats' -F 'file=@cat.jpg' http://localhost:17031/v1/ingest
+curl -F 'namespaces=["*"]' -F 'file=@meow.opus' -F 'limit=5' http://localhost:17031/v1/search
+```
+
+Multipart ingest принимает `file` и необязательный `namespace`. Multipart search принимает `file`, `namespace` или `namespaces` (JSON-массив в строковом поле), и `limit`. Поиск возвращает метаданные, `content_type` и score, а поле `text` присутствует только для текста.
+
+Изображения сохраняются как AVIF (первый кадр, без прозрачности), аудио как Opus в Ogg. Для эмбеддинга сохранённое медиа декодируется в PNG или PCM WAV. При поиске файл преобразуется напрямую в PNG/WAV без записи в базу. Исходники не сохраняются. Дедупликация исходных байтов выполняется до FFmpeg и Ollama. Разные форматы одного содержимого не обязательно считаются дубликатами.
+
+Лимиты первой версии: файл 32 MiB, каждый промежуточный/выходной файл до 64 MiB, обработка FFmpeg до 120 секунд на запрос. Это защитные ограничения сервиса, не измеренные пределы модели. Видео и разбиение аудио не поддерживаются.
+
+### Content
+
+```bash
+curl -o cat.avif 'http://localhost:17031/v1/content/42?namespace=cats'
+```
+
+`GET /v1/content/{id}` отдаёт исходящий бинарный контент из SQLite (`image/avif`, `audio/ogg`, `text/plain`). Namespace по умолчанию `default`; неправильный namespace или отсутствующий ID возвращает 404.
 
 ### Remove
 
@@ -124,6 +148,17 @@ NAMESPACE=book-1,book-2 tools/search.sh "запрос" 10
 ```
 
 ```bash
+tools/ingest.sh --file cat.jpg
+NAMESPACE=cats tools/ingest.sh --file meow.opus
+tools/search.sh --file cat.jpg 5
+DOWNLOAD=false tools/search.sh "кошка"
+OPEN=false tools/search.sh "кошка"
+NAMESPACE=cats tools/get-content.sh 42 cat.avif
+```
+
+`search.sh` выводит JSON в stdout и скачивает найденные медиа в отдельный каталог `data/search/` с именами `rank-namespace-id.ext`. По умолчанию открывает первое изображение через `xdg-open`, но не аудио. Путь и ошибки открытия выводятся в stderr. `DOWNLOAD=false` отключает скачивание, `OPEN=false` отключает открытие. В WSL нужен настроенный `xdg-open`. `get-content.sh ID [OUTPUT]` без OUTPUT отдаёт байты в stdout.
+
+```bash
 tools/extract-text.sh book.pdf
 tools/ingest-lines.sh book-ingest.txt
 ```
@@ -138,6 +173,7 @@ tools/ingest-lines.sh book-ingest.txt
 
 - **Go** — HTTP API и управление операциями.
 - **Ollama** — вычисление эмбеддингов.
-- **SQLite** — постоянное хранение текстов и векторов.
+- **SQLite** — постоянное хранение содержимого и векторов.
 - **sqlite-vec** — векторный поиск.
+- **FFmpeg** — преобразование изображений и аудио.
 - **Docker Compose** — развёртывание и конфигурация.
