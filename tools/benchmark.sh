@@ -64,7 +64,7 @@ post() {
     --data-binary @- -w '\n%{time_total}' "${url%/}/v1/$endpoint" <<< "$data")"
   body="${raw%$'\n'*}"
   elapsed="${raw##*$'\n'}"
-  if [[ "$endpoint" == search ]]; then jq . <<< "$body"; fi
+  jq . <<< "$body"
   printf 'Time: %ss\n' "$elapsed"
 }
 
@@ -116,10 +116,12 @@ verify_compose() {
 benchmark() {
   local model="$1" namespace="bench-$(date +%s)-$$-$RANDOM"
   local body elapsed text entry ids query expected rank
-  local -a ingest_times=() search_times=() ranks=()
+  local -a ingest_times=() search_times=() ranks=() record_ids=()
+  local id
   for text in "${texts[@]}"; do
     post ingest "$(payload "$text")"
-    jq -e '.added == 1' >/dev/null <<< "$body"
+    id="$(jq -er '.id | select(type == "number" and . > 0 and floor == .)' <<< "$body")"
+    record_ids+=("$id")
     ingest_times+=("$elapsed")
   done
   for entry in "${cases[@]}"; do
@@ -128,7 +130,8 @@ benchmark() {
     expected="$(printf '%s\n' "${texts[@]}" | jq -Rsc --arg ids "$ids" \
       'split("\n") as $docs | $ids | split(",") | map($docs[tonumber])')"
     search "$namespace" "$query"
-    jq -e '.results | length == 5' >/dev/null <<< "$body"
+    jq -e --argjson ids "$(printf '%s\n' "${record_ids[@]}" | jq -sc .)" \
+      '.results | length == 5 and all(.[]; .id as $id | $ids | index($id) != null)' >/dev/null <<< "$body"
     search_times+=("$elapsed")
     rank="$(jq -r --argjson expected "$expected" \
       '[.results[].text | . as $t | ($expected | index($t) != null)] | index(true) | if . == null then 0 else .+1 end' <<< "$body")"
@@ -137,8 +140,8 @@ benchmark() {
   done
   search "$namespace-empty" 'Эмоции'
   jq -e '.results | length == 0' >/dev/null <<< "$body"
-  for text in "${texts[@]}"; do
-    post remove "$(payload "$text")"
+  for id in "${record_ids[@]}"; do
+    post remove "$(jq -nc --arg ns "$namespace" --argjson id "$id" '{namespace:$ns,id:$id}')"
     jq -e '.removed == 1' >/dev/null <<< "$body"
   done
   search "$namespace" 'Эмоции'

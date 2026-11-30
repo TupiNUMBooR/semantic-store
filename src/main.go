@@ -32,6 +32,10 @@ type textRequest struct {
 	Namespace string `json:"namespace"`
 	Text      string `json:"text"`
 }
+type removeRequest struct {
+	Namespace string `json:"namespace"`
+	ID        int64  `json:"id"`
+}
 type searchRequest struct {
 	Namespace string `json:"namespace"`
 	Query     string `json:"query"`
@@ -97,23 +101,24 @@ func (a *application) ingest(w http.ResponseWriter, r *http.Request) {
 		problem(w, 502, "embedding failed")
 		return
 	}
-	if e = a.storage.ingest(r.Context(), namespace(p.Namespace), p.Text, v); e != nil {
+	id, e := a.storage.ingest(r.Context(), namespace(p.Namespace), p.Text, v)
+	if e != nil {
 		logger.Error("ingest: %v", e)
 		problem(w, 500, "storage failed")
 		return
 	}
-	reply(w, 200, map[string]int{"added": 1})
+	reply(w, 200, map[string]int64{"id": id})
 }
 func (a *application) remove(w http.ResponseWriter, r *http.Request) {
-	var p textRequest
+	var p removeRequest
 	if !decode(w, r, &p) {
 		return
 	}
-	if strings.TrimSpace(p.Text) == "" {
-		problem(w, 400, "text required")
+	if p.ID <= 0 {
+		problem(w, 400, "positive id required")
 		return
 	}
-	n, e := a.storage.remove(r.Context(), namespace(p.Namespace), p.Text)
+	n, e := a.storage.remove(r.Context(), namespace(p.Namespace), p.ID)
 	if e != nil {
 		logger.Error("remove: %v", e)
 		problem(w, 500, "storage failed")

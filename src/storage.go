@@ -17,6 +17,7 @@ type store struct {
 	dimensions int
 }
 type result struct {
+	ID    int64   `json:"id"`
 	Text  string  `json:"text"`
 	Score float64 `json:"score"`
 }
@@ -49,7 +50,7 @@ func openStore(ctx context.Context, path, model string, dim int) (*store, error)
 		tx.Rollback()
 		return fail(fmt.Errorf("database embedding model or dimensions mismatch: %s/%d", m, d))
 	}
-	if _, e = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY, namespace TEXT NOT NULL, text TEXT NOT NULL, embedding BLOB NOT NULL); CREATE INDEX IF NOT EXISTS chunks_namespace ON chunks(namespace);`); e != nil {
+	if _, e = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, namespace TEXT NOT NULL, text TEXT NOT NULL, embedding BLOB NOT NULL); CREATE INDEX IF NOT EXISTS chunks_namespace ON chunks(namespace);`); e != nil {
 		tx.Rollback()
 		return fail(e)
 	}
@@ -77,16 +78,19 @@ func (s *store) vector(v []float32) ([]byte, error) {
 	}
 	return b, nil
 }
-func (s *store) ingest(ctx context.Context, ns, text string, v []float32) error {
+func (s *store) ingest(ctx context.Context, ns, text string, v []float32) (int64, error) {
 	b, e := s.vector(v)
 	if e != nil {
-		return e
+		return 0, e
 	}
-	_, e = s.db.ExecContext(ctx, `INSERT INTO chunks(namespace,text,embedding) VALUES(?,?,?)`, ns, text, b)
-	return e
+	r, e := s.db.ExecContext(ctx, `INSERT INTO chunks(namespace,text,embedding) VALUES(?,?,?)`, ns, text, b)
+	if e != nil {
+		return 0, e
+	}
+	return r.LastInsertId()
 }
-func (s *store) remove(ctx context.Context, ns, text string) (int64, error) {
-	r, e := s.db.ExecContext(ctx, `DELETE FROM chunks WHERE namespace=? AND text=?`, ns, text)
+func (s *store) remove(ctx context.Context, ns string, id int64) (int64, error) {
+	r, e := s.db.ExecContext(ctx, `DELETE FROM chunks WHERE namespace=? AND id=?`, ns, id)
 	if e != nil {
 		return 0, e
 	}
@@ -97,7 +101,7 @@ func (s *store) search(ctx context.Context, ns string, v []float32, limit int) (
 	if e != nil {
 		return nil, e
 	}
-	rows, e := s.db.QueryContext(ctx, `SELECT text, 1.0-vec_distance_cosine(embedding,?) AS score FROM chunks WHERE namespace=? ORDER BY score DESC,id ASC LIMIT ?`, b, ns, limit)
+	rows, e := s.db.QueryContext(ctx, `SELECT id, text, 1.0-vec_distance_cosine(embedding,?) AS score FROM chunks WHERE namespace=? ORDER BY score DESC,id ASC LIMIT ?`, b, ns, limit)
 	if e != nil {
 		return nil, e
 	}
@@ -105,7 +109,7 @@ func (s *store) search(ctx context.Context, ns string, v []float32, limit int) (
 	out := []result{}
 	for rows.Next() {
 		var r result
-		if e = rows.Scan(&r.Text, &r.Score); e != nil {
+		if e = rows.Scan(&r.ID, &r.Text, &r.Score); e != nil {
 			return nil, e
 		}
 		out = append(out, r)

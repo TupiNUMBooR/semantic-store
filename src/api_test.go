@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -38,14 +39,35 @@ func TestAPI(t *testing.T) {
 		return w
 	}
 	request("GET", "/v1/health", "", 200)
-	request("POST", "/v1/ingest", `{"text":"public"}`, 200)
+	created := request("POST", "/v1/ingest", `{"text":"public"}`, 200)
+	var entry struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &entry); err != nil || entry.ID <= 0 {
+		t.Fatalf("ingest: %s", created.Body)
+	}
 	request("POST", "/v1/ingest", `{"namespace":"private","text":"private"}`, 200)
 	w := request("POST", "/v1/search", `{"query":"test"}`, 200)
 	var response struct{ Results []result }
-	if e = json.Unmarshal(w.Body.Bytes(), &response); e != nil || len(response.Results) != 1 || response.Results[0].Text != "public" {
+	if e = json.Unmarshal(w.Body.Bytes(), &response); e != nil || len(response.Results) != 1 || response.Results[0].Text != "public" || response.Results[0].ID != entry.ID {
 		t.Fatalf("search result: %s", w.Body)
 	}
-	request("POST", "/v1/remove", `{"text":"public"}`, 200)
+	removeBody := fmt.Sprintf(`{"id":%d}`, entry.ID)
+	w = request("POST", "/v1/remove", fmt.Sprintf(`{"namespace":"private","id":%d}`, entry.ID), 200)
+	if w.Body.String() != "{\"removed\":0}\n" {
+		t.Fatal(w.Body.String())
+	}
+	w = request("POST", "/v1/remove", removeBody, 200)
+	if w.Body.String() != "{\"removed\":1}\n" {
+		t.Fatal(w.Body.String())
+	}
+	w = request("POST", "/v1/remove", removeBody, 200)
+	if w.Body.String() != "{\"removed\":0}\n" {
+		t.Fatal(w.Body.String())
+	}
+	for _, bad := range []string{`{"text":"public"}`, `{}`, `{"id":0}`, `{"id":-1}`, `{"id":1.5}`, `{"id":"1"}`} {
+		request("POST", "/v1/remove", bad, 400)
+	}
 	w = request("POST", "/v1/search", `{"query":"test"}`, 200)
 	if !strings.Contains(w.Body.String(), `"results":[]`) {
 		t.Fatal(w.Body.String())

@@ -23,7 +23,7 @@ texts=(
 )
 
 post() {
-  local response body elapsed
+  local response elapsed
 
   printf '\nPOST /v1/%s\n%s\n' "$1" "$2"
 
@@ -35,9 +35,7 @@ post() {
   body="${response%$'\n'*}"
   elapsed="${response##*$'\n'}"
 
-  if [[ "$1" == search ]]; then
-    jq . <<< "$body"
-  fi
+  jq . <<< "$body"
 
   printf 'Time: %ss\n' "$elapsed"
 
@@ -55,9 +53,12 @@ echo '=== HEALTH ==='
 "${http[@]}" -o /dev/null -w 'Time: %{time_total}s\n' \
   "${url%/}/v1/health"
 
+record_ids=()
 echo '=== INGEST ==='
 for text in "${texts[@]}"; do
   post ingest "$(payload "$text")"
+  id="$(jq -er '.id | select(type == "number" and . > 0 and floor == .)' <<< "$body")"
+  record_ids+=("$id")
 done
 
 echo '=== SEMANTIC SEARCH ==='
@@ -71,6 +72,8 @@ do
     --arg ns "$namespace" \
     --arg query "$query" \
     '{namespace:$ns,query:$query,limit:5}')"
+  jq -e --argjson ids "$(printf '%s\n' "${record_ids[@]}" | jq -sc .)" \
+    '.results | length == 5 and all(.[]; .id as $id | $ids | index($id) != null)' >/dev/null <<< "$body"
 done
 
 echo '=== NAMESPACE ISOLATION ==='
@@ -78,8 +81,9 @@ post search "$(jq -nc --arg ns "$namespace-empty" \
   '{namespace:$ns,query:"Эмоции",limit:5}')" empty
 
 echo '=== REMOVE ==='
-for text in "${texts[@]}"; do
-  post remove "$(payload "$text")"
+for id in "${record_ids[@]}"; do
+  post remove "$(jq -nc --arg ns "$namespace" --argjson id "$id" '{namespace:$ns,id:$id}')"
+  jq -e '.removed == 1' >/dev/null <<< "$body"
 done
 
 echo '=== SEARCH AFTER REMOVE ==='
