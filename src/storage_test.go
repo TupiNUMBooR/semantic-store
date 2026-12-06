@@ -4,9 +4,44 @@ package main
 
 import (
 	"context"
+	"math"
 	"path/filepath"
 	"testing"
 )
+
+func TestStorageRejectsInvalidEmbeddings(t *testing.T) {
+	ctx := context.Background()
+	s, err := openStore(ctx, filepath.Join(t.TempDir(), "vectors.sqlite"), "test", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+
+	for _, tc := range []struct {
+		name, message string
+		vector        []float32
+	}{
+		{"wrong dimensions", "embedding dimension mismatch", []float32{1, 0}},
+		{"zero", "zero embedding", []float32{0, 0, 0}},
+		{"NaN", "invalid embedding", []float32{1, float32(math.NaN()), 0}},
+		{"infinite", "invalid embedding", []float32{1, 0, float32(math.Inf(1))}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, created, err := s.ingest(ctx, "default", tc.name, tc.vector)
+			if id != 0 || created || err == nil || err.Error() != tc.message {
+				t.Fatalf("ingest: expected %q, got id=%d, created=%v, err=%v", tc.message, id, created, err)
+			}
+			id, err = s.find(ctx, "default", tc.name)
+			if id != 0 || err != nil {
+				t.Fatalf("invalid embedding left a record: id=%d, err=%v", id, err)
+			}
+			results, err := s.search(ctx, []string{"default"}, tc.vector, 5, "")
+			if results != nil || err == nil || err.Error() != tc.message {
+				t.Fatalf("search: expected %q, got results=%+v, err=%v", tc.message, results, err)
+			}
+		})
+	}
+}
 
 func TestStorage(t *testing.T) {
 	ctx := context.Background()

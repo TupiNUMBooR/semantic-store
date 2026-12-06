@@ -165,3 +165,86 @@ func TestAPI(t *testing.T) {
 	request("POST", "/v1/search", `{"query":"x","limit":-1}`, 400)
 	request("GET", "/v1/search", "", 405)
 }
+
+func TestAPIJSONValidation(t *testing.T) {
+	handler := (&application{}).routes()
+	for _, tc := range []struct {
+		name, path, body, message string
+		status                    int
+	}{
+		{"unknown field", "/v1/ingest", `{"text":"x","extra":true}`, "invalid JSON", 400},
+		{"malformed remove", "/v1/remove", `{"id":`, "invalid JSON", 400},
+		{"trailing JSON", "/v1/search", `{"query":"x"} {}`, "expected one JSON object", 400},
+		{"oversized body", "/v1/ingest", `{"text":"` + strings.Repeat("x", 2<<20) + `"}`, "request too large", 413},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body)))
+			assertAPIError(t, w, tc.status, tc.message)
+		})
+	}
+}
+
+func TestAPIDependencyFailures(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"other:latest"}]}`)
+		case "/api/embed":
+			var req struct{ Input string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if req.Input == "unavailable" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			fmt.Fprint(w, `{"embeddings":[[1,0]]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	s, err := openStore(context.Background(), filepath.Join(t.TempDir(), "errors.sqlite"), "test", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	handler := (&application{s, newOllama(upstream.URL, "test")}).routes()
+	request := func(t *testing.T, method, path, body string, status int, message string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		assertAPIError(t, w, status, message)
+	}
+
+	t.Run("Ollama unavailable or incompatible", func(t *testing.T) {
+		request(t, "GET", "/v1/health", "", 503, "Ollama or model unavailable")
+		request(t, "POST", "/v1/ingest", `{"text":"unavailable"}`, 502, "embedding failed")
+		request(t, "POST", "/v1/search", `{"query":"unavailable"}`, 502, "embedding failed")
+		request(t, "POST", "/v1/ingest", `{"text":"wrong dimensions"}`, 500, "storage failed")
+		request(t, "POST", "/v1/search", `{"query":"wrong dimensions"}`, 500, "storage failed")
+	})
+	t.Run("invalid content ID", func(t *testing.T) {
+		request(t, "GET", "/v1/content/bad", "", 400, "positive id required")
+	})
+	t.Run("SQLite unavailable", func(t *testing.T) {
+		if err := s.db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		request(t, "GET", "/v1/health", "", 503, "SQLite unavailable")
+		request(t, "POST", "/v1/ingest", `{"text":"x"}`, 500, "storage failed")
+		request(t, "POST", "/v1/remove", `{"id":1}`, 500, "storage failed")
+		request(t, "GET", "/v1/content/1", "", 500, "storage failed")
+	})
+}
+
+func assertAPIError(t *testing.T, w *httptest.ResponseRecorder, status int, message string) {
+	t.Helper()
+	var body struct{ Error string }
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != status || body.Error != message {
+		t.Fatalf("expected HTTP %d with error %q, got HTTP %d: %s", status, message, w.Code, w.Body)
+	}
+}

@@ -16,9 +16,52 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+func TestMediaRequestValidation(t *testing.T) {
+	handler := (&application{}).routes()
+	for _, tc := range []struct {
+		name, path, filename, message string
+		fields                        [][2]string
+	}{
+		{name: "missing file", path: "/v1/ingest", message: "invalid multipart request: file required"},
+		{name: "duplicate field", path: "/v1/ingest", fields: [][2]string{{"namespace", "one"}, {"namespace", "two"}}, message: "invalid multipart request: duplicate field namespace"},
+		{name: "oversized field", path: "/v1/ingest", fields: [][2]string{{"namespace", strings.Repeat("x", 65537)}}, message: "invalid multipart request: field too large"},
+		{name: "unexpected field", path: "/v1/ingest", fields: [][2]string{{"limit", "1"}}, message: "invalid multipart request: unexpected field limit"},
+		{name: "invalid namespaces", path: "/v1/search", filename: "query.png", fields: [][2]string{{"namespaces", "null"}}, message: "namespaces must be a JSON array"},
+		{name: "invalid limit", path: "/v1/search", filename: "query.png", fields: [][2]string{{"limit", "many"}}, message: "invalid limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body bytes.Buffer
+			m := multipart.NewWriter(&body)
+			for _, field := range tc.fields {
+				if err := m.WriteField(field[0], field[1]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.filename != "" {
+				part, err := m.CreateFormFile("file", tc.filename)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := part.Write([]byte("query")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := m.Close(); err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest(http.MethodPost, tc.path, &body)
+			r.Header.Set("Content-Type", m.FormDataContentType())
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			assertAPIError(t, w, 400, tc.message)
+		})
+	}
+}
 
 func TestMediaAPI(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
@@ -162,6 +205,7 @@ func TestMediaAPI(t *testing.T) {
 		}
 	}
 	upload("/v1/ingest", []byte("not media"), false, 422, "invalid")
+	upload("/v1/search", []byte("not media"), true, 422, "invalid")
 }
 
 func TestMediaPassthrough(t *testing.T) {
