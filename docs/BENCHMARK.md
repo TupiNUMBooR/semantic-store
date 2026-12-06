@@ -1,3 +1,5 @@
+<!-- BENCHMARK.md -->
+
 # Semantic Store — Embedding Benchmark
 
 Сравнение шести embedding-моделей в локальном Semantic Store на русскоязычном наборе данных с дополнительными англоязычными запросами.
