@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TupiNUMBooR/semantic-store/logger"
+	"github.com/tupinumboor/go-logger"
 )
 
 const maxMediaBytes = 32 << 20

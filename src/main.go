@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/TupiNUMBooR/semantic-store/logger"
+	"github.com/tupinumboor/go-logger"
 )
 
 var version = "dev"

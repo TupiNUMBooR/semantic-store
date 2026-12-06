@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TupiNUMBooR/semantic-store/logger"
+	"github.com/tupinumboor/go-logger"
 )
 
 type ollama struct {
