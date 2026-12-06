@@ -175,12 +175,12 @@ NAMESPACE=cats tools/remove.sh 42
 | `DOWNLOAD` | `true` | Очистить `data/search/*` и скачать найденные медиа |
 | `OPEN` | `true` | Открыть первое скачанное изображение в VS Code |
 
-`search.sh` выводит JSON в stdout; файлы сохраняются как `rank-namespace-id-filename.ext` (без filename — `rank-namespace-id.ext`). Расширение соответствует хранимому формату. `DOWNLOAD=false` отключает очистку и скачивание, `OPEN=false` — открытие. `get-content.sh ID` без выходного файла отдаёт байты в stdout.
+`search.sh` выводит JSON в stdout. Имена скачанных файлов имеют вид `rank-namespace-id-name.ext`, где `rank` — позиция в результатах (`01`, `02`, …), а `name` берётся из исходного имени без расширения. Если исходное имя отсутствует, используется `rank-namespace-id.ext`. Для изображений используется расширение `.avif`, для аудио — `.opus`. `DOWNLOAD=false` отключает очистку и скачивание, `OPEN=false` — открытие. `get-content.sh ID` без выходного файла отдаёт байты в stdout.
 
 ### Книги
 
 ```bash
-tools/extract-text.sh book.pdf
+tools/extract-text.sh book.pdf book-ingest.txt
 NAMESPACE=book-1 tools/ingest-lines.sh book-ingest.txt
 ```
 
@@ -194,7 +194,7 @@ NAMESPACE=book-1 tools/ingest-lines.sh book-ingest.txt
 tools/test-semantic-store.sh
 tools/test-media.sh
 tools/benchmark.sh
-tools/coverage.sh
+tools/go-coverage.sh
 ```
 
 Первые два скрипта требуют запущенного сервиса; медиа-тест также требует мультимодальной модели и локального FFmpeg/FFprobe. Бенчмарк пересоздаёт контейнер с разными моделями и отдельными базами, оставляя последнюю модель запущенной. Покрытие Go-тестов сохраняется в `user/`.
