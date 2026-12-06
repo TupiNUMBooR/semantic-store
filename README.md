@@ -22,7 +22,7 @@ Go · SQLite · sqlite-vec · FFmpeg · Ollama
 ```yaml
 services:
   semantic-store:
-    image: ghcr.io/tupinumboor/semantic-store:1.2.1
+    image: ghcr.io/tupinumboor/semantic-store:latest
     environment:
       OLLAMA_URL: http://ollama:11434
       EMBEDDING_MODEL: "embeddinggemma-2:740m"
