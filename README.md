@@ -228,25 +228,24 @@ NAMESPACE=cats tools/remove.sh 42
 
 ### Книги
 
+Извлечение текста из pdf:
+
 ```bash
-tools/extract-text.sh book.pdf book-ingest.txt
-NAMESPACE=book-1 tools/ingest-lines.sh book-ingest.txt
+tools/extract-text.sh book.pdf book.txt
 ```
 
-Подготовьте текст с одним смысловым фрагментом на строку. `ingest-lines.sh` отправляет непустые строки по отдельности, показывает прогресс в терминале и останавливается на первой ошибке с номером строки. Уже добавленные записи сохраняются.
+Для подготовки текста к загрузке стоит вручную или через ИИ разбить его на смысловые фрагменты, удалить заголовки и всякое ненужное. Каждая строка должна содержать один смысловой фрагмент. После этого можно загрузить весь текст в Semantic Store:
 
-Для CLI нужны Bash, curl и jq; для извлечения PDF — pdftotext (Poppler); для открытия изображений — `code`.
+```bash
+NAMESPACE=book-1 tools/ingest-lines.sh book-lines.txt
+```
 
 ## Тестирование
 
 ```bash
 tools/test-semantic-store.sh
 tools/test-media.sh
-tools/benchmark.sh
-tools/go-coverage.sh
 ```
-
-Первые два скрипта требуют запущенного сервиса; медиа-тест также требует мультимодальной модели и локального FFmpeg/FFprobe. Бенчмарк пересоздаёт контейнер с разными моделями и отдельными базами, оставляя последнюю модель запущенной. Покрытие Go-тестов сохраняется в `user/`.
 
 - [Embedding Benchmark](docs/BENCHMARK.md)
 - [Нативная поддержка форматов Ollama](docs/media-formats.md)
