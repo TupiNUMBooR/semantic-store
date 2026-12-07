@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
+	"github.com/tupinumboor/go-http-log"
 	"github.com/tupinumboor/go-logger"
 )
 
@@ -20,8 +22,16 @@ type ollama struct {
 	client     *http.Client
 }
 
-func newOllama(url, model string) *ollama {
-	return &ollama{strings.TrimRight(url, "/"), model, &http.Client{Timeout: 30 * time.Minute}}
+func newOllama(address, model string) *ollama {
+	base := strings.TrimRight(address, "/")
+	client := &http.Client{Timeout: 30 * time.Minute}
+	if parsed, err := url.Parse(base); err == nil && parsed.Hostname() != "" {
+		path := parsed.EscapedPath()
+		return &ollama{base, model, httplog.Client(client, httplog.WithPaths(parsed.Hostname(),
+			path+"/api/tags", path+"/api/pull", path+"/api/embed",
+		))}
+	}
+	return &ollama{base, model, httplog.Client(client)}
 }
 func (o *ollama) call(ctx context.Context, method, path string, input, output any) error {
 	var body io.Reader

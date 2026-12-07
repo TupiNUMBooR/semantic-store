@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tupinumboor/go-http-log"
 	"github.com/tupinumboor/go-logger"
 )
 
@@ -89,10 +90,7 @@ func (a *application) routes() http.Handler {
 	mux.HandleFunc("POST /v1/search", a.search)
 	mux.HandleFunc("GET /v1/health", a.health)
 	mux.HandleFunc("GET /v1/content/{id}", a.getContent)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		logger.Debug("%s %s", r.Method, r.URL.Path)
-		mux.ServeHTTP(w, r)
-	})
+	return httplog.Handler(mux)
 }
 func (a *application) ingest(w http.ResponseWriter, r *http.Request) {
 	if isMultipart(r) {

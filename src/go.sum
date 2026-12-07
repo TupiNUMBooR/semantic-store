@@ -1,6 +1,10 @@
 github.com/asg017/sqlite-vec-go-bindings v0.1.6 h1:Nx0jAzyS38XpkKznJ9xQjFXz2X9tI7KqjwVxV8RNoww=
 github.com/asg017/sqlite-vec-go-bindings v0.1.6/go.mod h1:A8+cTt/nKFsYCQF6OgzSNpKZrzNo5gQsXBTfsXHXY0Q=
+github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeORc=
+github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
 github.com/mattn/go-sqlite3 v1.14.24 h1:tpSp2G2KyMnnQu99ngJ47EIkWVmliIizyZBfPrBWDRM=
 github.com/mattn/go-sqlite3 v1.14.24/go.mod h1:Uh1q+B4BYcTPb+yiD3kU8Ct7aC0hY9fxUwlHK0RXw+Y=
+github.com/tupinumboor/go-http-log v1.1.0 h1:zWhZWoyi1+wpxg8WqGhK934kj3Fg6MGDJ15zTjpXSnQ=
+github.com/tupinumboor/go-http-log v1.1.0/go.mod h1:giZCEaE9pU13G2XCW6jdIwDc9tHnUkLCQwwQ9h/inOA=
 github.com/tupinumboor/go-logger v1.0.0 h1:b+Nwlz0CC71ydQlA/7WSAnZv+FPzAscbiCb6c/7Xhxw=
 github.com/tupinumboor/go-logger v1.0.0/go.mod h1:LUe3af0JNXKJiD1ZnHwZ2+EuIYl9qQlBygdcgz7nTKo=
