@@ -17,14 +17,12 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 ARG VERSION
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    mkdir -p /out/etc/ssl/certs /out/data && \
-    cp /etc/ssl/certs/ca-certificates.crt /out/etc/ssl/certs/ && \
     CGO_ENABLED=1 go build -mod=readonly -trimpath \
     -ldflags="-s -w -linkmode external -extldflags -static -X=main.version=${VERSION:?}" -o /out/server .
 
 COPY LICENSE /out/
 
-FROM alpine:3.23
+FROM alpine:3.24
 RUN apk add --no-cache ffmpeg
 COPY --from=build /out/ /
 EXPOSE 8080
